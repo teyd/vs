@@ -1,0 +1,136 @@
+/** What the Durable Object answers: validate, rate-limit the visitor, read through the gateway. */
+import { Clock, Effect, Result } from "effect";
+import {
+  type ErrorBody,
+  InvalidRequest,
+  type MatchSummary,
+  type OverviewSection,
+  type Outcome,
+  type Platform,
+  PLATFORMS,
+  type PlayerOverview,
+  type Query,
+  type Rank,
+  type RankHistoryEntry,
+  RateLimited,
+  type Read,
+  type Region,
+  REGIONS,
+  type StatsError,
+  type Account,
+} from "../shared/api.ts";
+import { Gateway } from "./gateway.ts";
+import { makeVisitorLimiter } from "./limiter.ts";
+import type { Resource } from "./resource.ts";
+
+export const MAX_LEADERBOARD_PAGE = 200;
+
+const NAME = /^[^/#?\p{Cc}]{1,32}$/u;
+const TAG = /^[\p{L}\p{N}]{1,8}$/u;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const errorBody = (error: StatsError): ErrorBody => {
+  switch (error._tag) {
+    case "NotFound":
+      return { _tag: error._tag };
+    case "RateLimited":
+      return { _tag: error._tag, retryAfterSeconds: error.retryAfterSeconds };
+    default:
+      return { _tag: error._tag, message: error.message };
+  }
+};
+
+const invalid = (message: string) => Effect.fail(new InvalidRequest({ message }));
+
+const regionOf = (value: string): Effect.Effect<Region, InvalidRequest> =>
+  (REGIONS as ReadonlyArray<string>).includes(value) ? Effect.succeed(value as Region) : invalid("unknown region");
+
+const platformOf = (value: string = "pc"): Effect.Effect<Platform, InvalidRequest> =>
+  (PLATFORMS as ReadonlyArray<string>).includes(value)
+    ? Effect.succeed(value as Platform)
+    : invalid("unknown platform");
+
+export const makeBackend = Effect.gen(function* () {
+  const gateway = yield* Gateway;
+  const visitors = makeVisitorLimiter();
+  const read = <A>(resource: Resource) => gateway.read(resource) as Effect.Effect<Read<A>, StatsError>;
+
+  const overview = (query: Extract<Query, { kind: "player" }>) =>
+    Effect.gen(function* () {
+      const region = yield* regionOf(query.region);
+      const platform = yield* platformOf(query.platform);
+      const { name, tag } = query;
+      if (!NAME.test(name) || !TAG.test(tag)) return yield* invalid("invalid Riot ID");
+      const account = yield* read<Account>({ kind: "account", name, tag });
+      const player = { region, platform, name, tag };
+      const [rank, history, matches] = yield* Effect.all(
+        [
+          Effect.result(read<Rank>({ kind: "mmr", ...player })),
+          Effect.result(read<ReadonlyArray<RankHistoryEntry>>({ kind: "history", ...player })),
+          Effect.result(read<ReadonlyArray<MatchSummary>>({ kind: "matches", ...player })),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const unavailable: Array<{ section: OverviewSection; error: ErrorBody }> = [];
+      const metas = [account.meta];
+      const section = <A>(label: OverviewSection, result: Result.Result<Read<A>, StatsError>): A | null => {
+        if (Result.isFailure(result)) {
+          unavailable.push({ section: label, error: errorBody(result.failure) });
+          return null;
+        }
+        metas.push(result.success.meta);
+        return result.success.data;
+      };
+      const data: PlayerOverview = {
+        account: account.data,
+        rank: section("rank", rank),
+        history: section("history", history),
+        matches: section("matches", matches),
+        unavailable,
+      };
+      return {
+        data,
+        meta: {
+          source: account.meta.source,
+          fetchedAt: Math.min(...metas.map((m) => m.fetchedAt)),
+          stale: metas.some((m) => m.stale),
+        },
+      } satisfies Read<PlayerOverview>;
+    });
+
+  const answer = (query: Query): Effect.Effect<Read<unknown>, StatsError> => {
+    switch (query.kind) {
+      case "player":
+        return overview(query);
+      case "match":
+        return Effect.gen(function* () {
+          const region = yield* regionOf(query.region);
+          if (!UUID.test(query.matchId)) return yield* invalid("invalid match id");
+          return yield* read({ kind: "match", region, matchId: query.matchId });
+        });
+      case "leaderboard":
+        return Effect.gen(function* () {
+          const region = yield* regionOf(query.region);
+          const platform = yield* platformOf(query.platform);
+          const { page } = query;
+          if (!Number.isInteger(page) || page < 1 || page > MAX_LEADERBOARD_PAGE) return yield* invalid("invalid page");
+          return yield* read({ kind: "leaderboard", region, platform, page });
+        });
+    }
+  };
+
+  return {
+    /** Never fails: errors cross the RPC boundary as data. `visitor` is only held in memory. */
+    query: (query: Query, visitor: string): Effect.Effect<Outcome> =>
+      Effect.gen(function* () {
+        const wait = visitors.hit(visitor, yield* Clock.currentTimeMillis);
+        if (wait > 0) return yield* Effect.fail(new RateLimited({ retryAfterSeconds: wait }));
+        return yield* answer(query);
+      }).pipe(
+        Effect.match({
+          onSuccess: (value): Outcome => ({ ok: true, value }),
+          onFailure: (error): Outcome => ({ ok: false, error: errorBody(error) }),
+        }),
+      ),
+  };
+});
