@@ -25,7 +25,8 @@ const rankSection = (h: H, rank: Rank): Child => {
     current.gamesNeededForRating > 0 && h.dt("Placement games left"),
     current.gamesNeededForRating > 0 && h.dd(String(current.gamesNeededForRating)),
     h.dt("Peak"),
-    h.dd(peak ? `${peak.tier.name}, ${peak.rr} RR, season ${peak.season}` : "None recorded"),
+    // The upstream sends 0 RR for peaks it has no rating for, so 0 is left out.
+    h.dd(peak ? `${peak.tier.name}, ${peak.rr > 0 ? `${peak.rr} RR, ` : ""}season ${peak.season}` : "None recorded"),
   ]);
 };
 

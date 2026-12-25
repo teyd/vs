@@ -240,7 +240,18 @@ describe("pages", () => {
         "/players/eu/A/B",
         answering({
           account: { puuid: "a", region: "eu", name: "A", tag: "B", level: 1, cardId: "", titleId: "" },
-          rank: null,
+          rank: {
+            current: {
+              tier: { id: 27, name: "Radiant" },
+              rr: 500,
+              lastChange: 0,
+              elo: 0,
+              leaderboardRank: null,
+              gamesNeededForRating: 0,
+            },
+            peak: { tier: { id: 27, name: "Radiant" }, rr: 0, season: "e1a1" },
+            seasons: [],
+          },
           history: null,
           unavailable: [],
           matches: [
@@ -260,6 +271,7 @@ describe("pages", () => {
       );
       assert.include(page.body, ">Lost<");
       assert.notInclude(page.body, "6:0");
+      assert.include(page.body, "Radiant, season e1a1");
     }),
   );
 
