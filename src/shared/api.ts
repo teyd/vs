@@ -1,0 +1,180 @@
+/** The read API contract between the server and the pages. Plain JSON data; no runtime server code. */
+import { Schema } from "effect";
+
+export const REGIONS = ["na", "eu", "ap", "kr", "br", "latam"] as const;
+export const PLATFORMS = ["pc", "console"] as const;
+export type Region = (typeof REGIONS)[number];
+export type Platform = (typeof PLATFORMS)[number];
+
+export class NotFound extends Schema.TaggedError<NotFound>()("NotFound", {}) {}
+export class RateLimited extends Schema.TaggedError<RateLimited>()("RateLimited", {
+  retryAfterSeconds: Schema.Int,
+}) {}
+export class UpstreamError extends Schema.TaggedError<UpstreamError>()("UpstreamError", { message: Schema.String }) {}
+export class InvalidRequest extends Schema.TaggedError<InvalidRequest>()("InvalidRequest", {
+  message: Schema.String,
+}) {}
+
+export type StatsError = NotFound | RateLimited | UpstreamError | InvalidRequest;
+
+/** Plain form of a StatsError, as it crosses the Durable Object RPC boundary and JSON. */
+export type ErrorBody =
+  | { readonly _tag: "NotFound" }
+  | { readonly _tag: "RateLimited"; readonly retryAfterSeconds: number }
+  | { readonly _tag: "UpstreamError"; readonly message: string }
+  | { readonly _tag: "InvalidRequest"; readonly message: string };
+
+export interface Meta {
+  /** "sample" means invented fixture data, not real players. */
+  readonly source: "live" | "sample";
+  /** Epoch milliseconds of the oldest upstream response in the data. */
+  readonly fetchedAt: number;
+  /** True when past its TTL because the upstream budget was spent or the upstream failed. */
+  readonly stale: boolean;
+}
+
+export interface Read<A> {
+  readonly data: A;
+  readonly meta: Meta;
+}
+
+export interface Account {
+  readonly puuid: string;
+  readonly region: string;
+  readonly name: string;
+  readonly tag: string;
+  readonly level: number;
+  readonly cardId: string;
+  readonly titleId: string;
+}
+
+export interface Tier {
+  readonly id: number;
+  readonly name: string;
+}
+
+export interface Rank {
+  readonly current: {
+    readonly tier: Tier;
+    readonly rr: number;
+    readonly lastChange: number;
+    readonly elo: number;
+    readonly leaderboardRank: number | null;
+    readonly gamesNeededForRating: number;
+  };
+  readonly peak: { readonly tier: Tier; readonly rr: number; readonly season: string } | null;
+  readonly seasons: ReadonlyArray<{
+    readonly season: string;
+    readonly tier: Tier;
+    readonly rr: number;
+    readonly wins: number;
+    readonly games: number;
+  }>;
+}
+
+export interface RankHistoryEntry {
+  readonly matchId: string;
+  readonly date: string;
+  readonly map: string;
+  readonly tier: Tier;
+  readonly rr: number;
+  readonly rrChange: number;
+  readonly elo: number;
+  readonly season: string;
+}
+
+export interface Stats {
+  readonly score: number;
+  readonly kills: number;
+  readonly deaths: number;
+  readonly assists: number;
+  readonly headshots: number;
+  readonly bodyshots: number;
+  readonly legshots: number;
+  readonly damageDealt: number;
+  readonly damageReceived: number;
+}
+
+export interface MatchPlayer {
+  /** puuid, name and tag are null for players who hide their identity. */
+  readonly puuid: string | null;
+  readonly name: string | null;
+  readonly tag: string | null;
+  readonly teamId: string;
+  readonly agent: string;
+  readonly tier: Tier;
+  readonly level: number | null;
+  readonly stats: Stats;
+}
+
+export interface Team {
+  readonly teamId: string;
+  readonly won: boolean;
+  readonly roundsWon: number;
+  readonly roundsLost: number;
+}
+
+export interface MatchInfo {
+  readonly matchId: string;
+  readonly map: string;
+  readonly queue: string;
+  readonly startedAt: string;
+  readonly lengthMs: number;
+  readonly completed: boolean;
+  readonly season: string;
+  readonly teams: ReadonlyArray<Team>;
+}
+
+export interface MatchDetail extends MatchInfo {
+  readonly players: ReadonlyArray<MatchPlayer>;
+  readonly rounds: ReadonlyArray<{ readonly number: number; readonly winningTeam: string; readonly result: string }>;
+}
+
+export interface MatchSummary extends MatchInfo {
+  /** The looked-up player in this match. */
+  readonly player: MatchPlayer | null;
+}
+
+export type OverviewSection = "rank" | "history" | "matches";
+
+export interface PlayerOverview {
+  readonly account: Account;
+  /** null when the section could not be loaded; see `unavailable`. */
+  readonly rank: Rank | null;
+  readonly history: ReadonlyArray<RankHistoryEntry> | null;
+  readonly matches: ReadonlyArray<MatchSummary> | null;
+  readonly unavailable: ReadonlyArray<{ readonly section: OverviewSection; readonly error: ErrorBody }>;
+}
+
+export interface LeaderboardEntry {
+  readonly rank: number;
+  /** null for anonymized players. */
+  readonly player: { readonly puuid: string | null; readonly name: string; readonly tag: string } | null;
+  readonly rr: number;
+  readonly wins: number;
+  readonly tierId: number;
+  readonly banned: boolean;
+}
+
+export interface LeaderboardPage {
+  readonly page: number;
+  readonly pageSize: number;
+  readonly total: number;
+  readonly updatedAt: string;
+  readonly entries: ReadonlyArray<LeaderboardEntry>;
+}
+
+export type Query =
+  | {
+      readonly kind: "player";
+      readonly region: string;
+      readonly name: string;
+      readonly tag: string;
+      readonly platform?: string;
+    }
+  | { readonly kind: "match"; readonly region: string; readonly matchId: string }
+  | { readonly kind: "leaderboard"; readonly region: string; readonly page: number; readonly platform?: string };
+
+export type Outcome<A = unknown> =
+  | { readonly ok: true; readonly value: Read<A> }
+  | { readonly ok: false; readonly error: ErrorBody };
