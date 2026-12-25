@@ -30,7 +30,7 @@ const scoreboard = (h: H, region: string, team: Team | null, players: ReadonlyAr
         ["Player"],
         ["Agent"],
         ["Rank"],
-        ["ACS", "n"],
+        [team === null ? "Score" : "ACS", "n"],
         ["K", "n"],
         ["D", "n"],
         ["A", "n"],
@@ -44,7 +44,7 @@ const scoreboard = (h: H, region: string, team: Team | null, players: ReadonlyAr
         .map((player, index) => {
           const s = player.stats;
           const numbers = [
-            formatNumber(s.score / Math.max(1, rounds)),
+            formatNumber(team === null ? s.score : s.score / Math.max(1, rounds)),
             String(s.kills),
             String(s.deaths),
             String(s.assists),

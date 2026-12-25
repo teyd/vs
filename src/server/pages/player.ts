@@ -51,10 +51,12 @@ const historySection = (h: H, region: string, history: ReadonlyArray<RankHistory
 const result = (h: H, match: MatchSummary) => {
   const own = match.teams.find((team) => team.teamId === match.player?.teamId);
   if (own === undefined) return h.td("Unknown");
-  const word = own.won ? "Won" : own.roundsWon === own.roundsLost ? "Draw" : "Lost";
+  // In free-for-all modes every player is a team and its "rounds" are not a match score.
+  const sides = match.teams.length === 2;
+  const word = own.won ? "Won" : sides && own.roundsWon === own.roundsLost ? "Draw" : "Lost";
   return h.td
     .class(word === "Won" ? "win" : word === "Lost" ? "loss" : "")
-    .children(`${word} ${own.roundsWon}:${own.roundsLost}`);
+    .children(sides ? `${word} ${own.roundsWon}:${own.roundsLost}` : word);
 };
 
 const matchesSection = (h: H, region: string, matches: ReadonlyArray<MatchSummary>): Child =>

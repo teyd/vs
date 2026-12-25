@@ -221,6 +221,7 @@ describe("pages", () => {
         }),
       );
       assert.notInclude(match.body, "puuid-");
+      assert.notInclude(match.body, ">ACS<");
       assert.strictEqual(match.body.match(/Hidden player/g)?.length, 3);
     }),
   );
@@ -229,6 +230,36 @@ describe("pages", () => {
     Effect.gen(function* () {
       const page = yield* get("/");
       assert.notMatch(page.body.match(/<input[^>]*id="tag"[^>]*>/)?.[0] ?? "required", /required/);
+    }),
+  );
+
+  it.effect("shows no score for a free-for-all result in the match list", () =>
+    Effect.gen(function* () {
+      const self = { puuid: "a", name: "A", tag: "B", teamId: "a", agent: "Jett", tier: { id: 0, name: "Unrated" } };
+      const page = yield* get(
+        "/players/eu/A/B",
+        answering({
+          account: { puuid: "a", region: "eu", name: "A", tag: "B", level: 1, cardId: "", titleId: "" },
+          rank: null,
+          history: null,
+          unavailable: [],
+          matches: [
+            {
+              matchId: sampleMatchId(0),
+              map: "Bind",
+              queue: "Deathmatch",
+              startedAt: "",
+              lengthMs: 0,
+              completed: true,
+              season: "",
+              teams: ["a", "b", "c"].map((teamId) => ({ teamId, won: false, roundsWon: 6, roundsLost: 0 })),
+              player: { ...self, level: 1, stats },
+            },
+          ],
+        }),
+      );
+      assert.include(page.body, ">Lost<");
+      assert.notInclude(page.body, "6:0");
     }),
   );
 
