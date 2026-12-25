@@ -226,13 +226,6 @@ describe("pages", () => {
     }),
   );
 
-  it.effect("lets a pasted Riot ID be submitted with an empty tag field", () =>
-    Effect.gen(function* () {
-      const page = yield* get("/");
-      assert.notMatch(page.body.match(/<input[^>]*id="tag"[^>]*>/)?.[0] ?? "required", /required/);
-    }),
-  );
-
   it.effect("shows no score for a free-for-all result in the match list", () =>
     Effect.gen(function* () {
       const self = { puuid: "a", name: "A", tag: "B", teamId: "a", agent: "Jett", tier: { id: 0, name: "Unrated" } };
@@ -284,26 +277,56 @@ describe("pages", () => {
   );
 });
 
+const search = (riotId: string, rest = "region=eu&platform=pc") =>
+  get(`/search?riot-id=${encodeURIComponent(riotId)}&${rest}`);
+
 describe("search form", () => {
-  it.effect.each([
-    ["name=SampleFox&tag=DEMO&region=eu&platform=pc", "/players/eu/SampleFox/DEMO"],
-    ["name=Sample+Fox&tag=%23DEMO&region=na&platform=console", "/players/na/Sample%20Fox/DEMO?platform=console"],
-    ["name=SampleOwl%23DEMO&tag=&region=eu", "/players/eu/SampleOwl/DEMO"],
-  ])("redirects %s", ([query, location]) =>
+  it.effect("asks for the Riot ID in one required field", () =>
     Effect.gen(function* () {
-      const response = yield* get(`/search?${query}`);
-      assert.strictEqual(response.status, 303);
-      assert.strictEqual(response.headers.get("location"), location);
+      const { body } = yield* get("/");
+      const input = body.match(/<input[^>]*>/g) ?? [];
+      assert.strictEqual(input.length, 1);
+      assert.include(input[0], 'name="riot-id"');
+      assert.include(input[0], 'placeholder="name#tag"');
+      assert.include(input[0], "required");
     }),
   );
 
-  it.effect("shows the form again with what is wrong, escaping the input", () =>
+  it.effect.each([
+    ["SampleFox#DEMO", "region=eu&platform=pc", "/players/eu/SampleFox/DEMO"],
+    ["  Sample Fox # DEMO ", "region=na&platform=console", "/players/na/Sample%20Fox/DEMO?platform=console"],
+    ["Ünï 狐#日本", "region=kr", `/players/kr/${encodeURIComponent("Ünï 狐")}/${encodeURIComponent("日本")}`],
+  ])("redirects %s", ([riotId, rest, location]) =>
     Effect.gen(function* () {
-      const page = yield* get(`/search?name=${encodeURIComponent('"><img>')}&tag=&region=eu`);
+      const response = yield* search(riotId as string, rest);
+      assert.strictEqual(response.status, 303);
+      assert.strictEqual(response.headers.get("location"), location);
+      assert.strictEqual(response.headers.get("cache-control"), "no-store");
+    }),
+  );
+
+  it.effect.each([
+    ["SampleFox", "like name#tag"],
+    ["SampleFox#", "tag of 1 to 8"],
+    ["SampleFox#too-long-tag", "tag of 1 to 8"],
+    ["#DEMO", "name of 1 to 32"],
+    ["a#b#DEMO", "name of 1 to 32"],
+  ])("rejects %s inline and keeps the value", ([riotId, message]) =>
+    Effect.gen(function* () {
+      const page = yield* search(riotId as string);
       assert.strictEqual(page.status, 400);
       assert.include(page.body, 'aria-invalid="true"');
+      assert.match(page.body, new RegExp(`id="riot-id-error"[^>]*>[^<]*${message}`));
+      assert.include(page.body, `value="${riotId}"`);
+    }),
+  );
+
+  it.effect("escapes the typed value and ignores the old two fields", () =>
+    Effect.gen(function* () {
+      const page = yield* search('"><img>');
       assert.include(page.body, 'value="&quot;&gt;&lt;img&gt;"');
       assert.notInclude(page.body, "<img>");
+      assert.strictEqual((yield* get("/search?name=SampleFox&tag=DEMO&region=eu")).status, 400);
     }),
   );
 });
