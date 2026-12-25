@@ -16,7 +16,8 @@ export type Resource =
   | { readonly kind: "leaderboard"; readonly region: Region; readonly platform: Platform; readonly page: number };
 
 export const LEADERBOARD_PAGE_SIZE = 100;
-export const MATCH_LIST_SIZE = 10;
+/** HenrikDev counts its own Riot requests, about one per match listed, so the list is kept short. */
+export const MATCH_LIST_SIZE = 5;
 
 const part = (value: string) => encodeURIComponent(value);
 /** Riot IDs are case-insensitive. */

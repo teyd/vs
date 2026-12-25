@@ -1,6 +1,6 @@
 # valstats
 
-A bare Valorant stats website: player search, rank and rating history, match scoreboards and leaderboards. Server-rendered with Effect UI in a Cloudflare Worker, no client JavaScript. A Durable Object caches answers from the unofficial [HenrikDev API](https://docs.henrikdev.xyz/) and keeps within its request budget.
+A bare Valorant stats website: search by Riot ID (`name#tag`), rank and rating history, match scoreboards and leaderboards. Server-rendered with Effect UI in a Cloudflare Worker, no client JavaScript. A Durable Object caches answers from the unofficial [HenrikDev API](https://docs.henrikdev.xyz/) and keeps within its request budget.
 
 This site isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games.
 
@@ -21,7 +21,15 @@ HENRIK_API_KEY=...
 
 `HENRIK_REQUESTS_PER_MINUTE` (default 30) should match the key's limit. See `.env.schema`.
 
-One player page is four lookups, but HenrikDev may count each as several requests (a ten-match list was measured at nine), so a 30 per minute key serves only about two uncached players per minute. Cached and stale answers cover the rest.
+One player page is four lookups, but HenrikDev also counts the Riot requests it makes to answer them. An uncached page with five recent matches was measured at 11 requests (account, rank and history 2 each, matches 5); a ten-match list alone cost 11. So a 30 per minute key serves only about two uncached players per minute, and cached and stale answers cover the rest. When the budget is spent, a page without a stale copy answers 503 with `Retry-After`; 429 is only the per-visitor limit.
+
+The cheaper `stored-matches` endpoint isn't used: it can have holes, has no platform filter and lacks the winner of free-for-all matches.
+
+There is no console leaderboard, because HenrikDev answers `/leaderboard/{region}/console` with the PC ranking (seen for Europe).
+
+## Caching
+
+The Worker enables [Workers Cache](https://developers.cloudflare.com/workers/cache/), so a cache hit is answered at the edge without running the Worker or counting against the visitor limit. Each deployment starts with an empty cache. The lifetimes are the `CACHE_*` values in `src/server/pages/layout.ts`; stale or partial data, redirects and errors are `no-store`. Cacheable pages carry a weak `ETag` and answer `If-None-Match` with 304. Player and match pages are kept out of search engines. `alchemy dev` does not emulate the edge cache.
 
 `alchemy dev` writes the values it binds, including the key, to `.alchemy/state/` (ignored by git). Don't share that folder.
 
