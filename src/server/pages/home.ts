@@ -20,7 +20,8 @@ const textField = (h: H, id: "name" | "tag", label: string, form: Form, errors: 
     .attr("id", id)
     .attr("name", id)
     .attr("type", "text")
-    .attr("required", "")
+    // Tag stays optional in the browser: a whole Name#TAG pasted into Name has to reach the server.
+    .attr("required", id === "name" ? "" : undefined)
     .attr("maxlength", String(max))
     .attr("autocomplete", "off")
     .attr("autocapitalize", "off")
@@ -75,12 +76,14 @@ export const homePage = (form: Form = EMPTY, errors: FieldErrors = {}): Page => 
           .class("notice")
           .attr("role", "alert")
           .children(["That search can't run. ", Object.values(errors).join(" ")]),
-      h.p.children("Enter a Riot ID to see rank, rating history and recent matches. For Name#TAG, the tag is TAG."),
+      h.p.children(
+        "Enter a Riot ID to see rank, rating history and recent matches. You can paste a whole Name#TAG into Name.",
+      ),
       h.form
         .attr("action", "/search")
         .attr("method", "get")
         .children([
-          textField(h, "name", "Name", form, errors, 32),
+          textField(h, "name", "Name", form, errors, 41),
           textField(h, "tag", "Tag", form, errors, 8),
           select(
             h,

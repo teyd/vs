@@ -193,6 +193,45 @@ describe("pages", () => {
     }),
   );
 
+  it.effect("shows free-for-all matches as one table without per-player team ids", () =>
+    Effect.gen(function* () {
+      const ids = ["puuid-a", "puuid-b", "puuid-c"];
+      const match = yield* get(
+        `/matches/eu/${sampleMatchId(0)}`,
+        answering({
+          matchId: sampleMatchId(0),
+          map: "Bind",
+          queue: "Deathmatch",
+          startedAt: "",
+          lengthMs: 0,
+          completed: true,
+          season: "",
+          rounds: [{ number: 1, winningTeam: "puuid-a", result: "" }],
+          teams: ids.map((id) => ({ teamId: id, won: false, roundsWon: 0, roundsLost: 0 })),
+          players: ids.map((id) => ({
+            puuid: null,
+            name: null,
+            tag: null,
+            teamId: id,
+            agent: "Jett",
+            tier: { id: 0, name: "Unrated" },
+            level: null,
+            stats,
+          })),
+        }),
+      );
+      assert.notInclude(match.body, "puuid-");
+      assert.strictEqual(match.body.match(/Hidden player/g)?.length, 3);
+    }),
+  );
+
+  it.effect("lets a pasted Riot ID be submitted with an empty tag field", () =>
+    Effect.gen(function* () {
+      const page = yield* get("/");
+      assert.notMatch(page.body.match(/<input[^>]*id="tag"[^>]*>/)?.[0] ?? "required", /required/);
+    }),
+  );
+
   it.effect("keeps the platform on console leaderboard links", () =>
     Effect.gen(function* () {
       const page = yield* get("/leaderboard/eu?platform=console");
