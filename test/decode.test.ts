@@ -70,3 +70,27 @@ describe("decode", () => {
     expect([".", "..", "a/b", "..."].map(isRiotName)).toEqual([false, false, false, true]);
   });
 });
+
+it("counts the earliest enemy kill and one multikill per round, including hidden players", () => {
+  const r = { kind: "match", region: "eu", matchId: sampleMatchId(0) } as const;
+  const { data } = sampleBody(r) as { data: { players: Array<{ puuid: string; team_id: string }> } };
+  const actor = (i: number) => ({ puuid: data.players[i]!.puuid, team: data.players[i]!.team_id });
+  const kill = (a: number, b: number, time: number, round = 0) => ({
+    killer: actor(a),
+    victim: actor(b),
+    time_in_round_in_ms: time,
+    round,
+  });
+  const kills = [
+    kill(0, 0, 0),
+    kill(0, 2, 1),
+    kill(0, 1, 7),
+    kill(9, 2, 2),
+    kill(9, 4, 3),
+    kill(9, 6, 4),
+    kill(0, 3, 1, 1),
+  ];
+  const result = Result.getOrThrow(decodeResource(r, { data: { ...data, kills } })) as { players: unknown[] };
+  expect(result.players[0]).toMatchObject({ rounds: { firstBloods: 1, multiKills: 0 } });
+  expect(result.players[9]).toMatchObject({ puuid: null, rounds: { firstBloods: 1, multiKills: 1 } });
+});

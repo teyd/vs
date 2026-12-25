@@ -61,6 +61,14 @@ const match = (n: number) => {
         damage: { dealt: 4200 - i * 180, received: 2900 + i * 90 },
       },
     })),
+    kills: Array.from({ length: red + blue }, (_, round) =>
+      [1, 3].map((offset, i) => ({
+        round,
+        time_in_round_in_ms: 10000 + i * 5000,
+        killer: { puuid: uuid(0, round % 10), team: round % 2 ? "Blue" : "Red" },
+        victim: { puuid: uuid(0, (round + offset) % 10), team: round % 2 ? "Red" : "Blue" },
+      })),
+    ).flat(),
     teams: [
       { team_id: "Red", won: redWon, rounds: { won: red, lost: blue } },
       { team_id: "Blue", won: !redWon, rounds: { won: blue, lost: red } },

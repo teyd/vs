@@ -71,6 +71,13 @@ describe("pages", () => {
     }),
   );
 
+  it.effect("rounds damage per round on the scoreboard", () =>
+    Effect.gen(function* () {
+      const page = yield* get(`/matches/eu/${sampleMatchId(0)}`);
+      assert.include(page.body, ">ADR<");
+      assert.include(page.body, ">175<");
+    }),
+  );
   it.effect("sends security headers with a style hash that matches the stylesheet", () =>
     Effect.gen(function* () {
       const page = yield* get("/");
@@ -302,6 +309,8 @@ describe("pages", () => {
       );
       assert.notInclude(match.body, "puuid-");
       assert.notInclude(match.body, ">ACS<");
+      assert.notInclude(match.body, "ADR");
+      assert.notInclude(match.body, "2K+");
       assert.strictEqual(match.body.match(/Hidden player/g)?.length, 3);
     }),
   );

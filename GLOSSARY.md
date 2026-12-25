@@ -18,6 +18,12 @@
 
 **ACS**: average combat score, a match score divided by rounds played.
 
+**ADR**: total damage dealt divided by rounds played.
+
+**FB** (first bloods): rounds where the player scored the first enemy kill. Ties use event order.
+
+**2K+** (multikills): rounds with two or more enemy kills by that player, counted once each.
+
 **HS%**: share of a player's hits that were headshots.
 
 **Sample data**: invented players and matches shown when there is no API key.

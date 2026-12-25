@@ -136,7 +136,9 @@ export interface MatchInfo {
 }
 
 export interface MatchDetail extends MatchInfo {
-  readonly players: ReadonlyArray<MatchPlayer>;
+  readonly players: ReadonlyArray<
+    MatchPlayer & { readonly rounds?: { readonly firstBloods: number; readonly multiKills: number } | null }
+  >;
   readonly rounds: ReadonlyArray<{ readonly number: number; readonly winningTeam: string; readonly result: string }>;
 }
 

@@ -29,7 +29,7 @@ export const cacheKey = (resource: Resource): string => {
     case "account":
       return `account/${riotId(resource)}`;
     case "match":
-      return `match/${resource.region}/${resource.matchId.toLowerCase()}`;
+      return `match/v2/${resource.region}/${resource.matchId.toLowerCase()}`;
     case "leaderboard":
       return `leaderboard/${resource.region}/${resource.platform}/${resource.page}`;
     default:

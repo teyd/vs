@@ -102,7 +102,41 @@ const Match = Schema.Struct({
 });
 
 const MatchListBody = Schema.Struct({ data: Schema.Array(Match) });
-const MatchBody = Schema.Struct({ data: Match });
+const Actor = Schema.Struct({ puuid: S, team: S });
+const Kill = Schema.Struct({ killer: Actor, victim: Actor, round: N, time_in_round_in_ms: N });
+
+// Aggregate before redacting identities. Never send the event log across RPC.
+const roundStats = (kills: ReadonlyArray<typeof Kill.Type>, rounds: typeof Match.Type.rounds) => {
+  const totals = new Map<string, { firstBloods: number; multiKills: number }>();
+  const byRound = new Map(
+    rounds.map(({ id }) => [
+      id,
+      {
+        first: null as typeof Kill.Type | null,
+        counts: new Map<string, number>(),
+      },
+    ]),
+  );
+  for (const event of kills) {
+    const { killer, victim } = event;
+    const round = byRound.get(event.round);
+    if (!round || !killer.puuid || !victim.puuid || killer.puuid === victim.puuid || killer.team === victim.team)
+      continue;
+    if (!round.first || event.time_in_round_in_ms < round.first.time_in_round_in_ms) round.first = event;
+    round.counts.set(killer.puuid, (round.counts.get(killer.puuid) ?? 0) + 1);
+  }
+  for (const { first, counts } of byRound.values()) {
+    for (const [id, count] of counts) {
+      const total = totals.get(id) ?? { firstBloods: 0, multiKills: 0 };
+      if (first?.killer.puuid === id) total.firstBloods++;
+      if (count >= 2) total.multiKills++;
+      totals.set(id, total);
+    }
+  }
+  return totals;
+};
+
+const MatchBody = Schema.Struct({ data: Schema.Struct({ ...Match.fields, kills: maybe(Schema.Array(Kill)) }) });
 
 const LeaderboardBody = Schema.Struct({
   data: Schema.Struct({
@@ -201,11 +235,18 @@ const info = (match: typeof Match.Type): MatchInfo => ({
   })),
 });
 
-const detail = ({ data }: typeof MatchBody.Type): MatchDetail => ({
-  ...info(data),
-  players: data.players.map(matchPlayer),
-  rounds: data.rounds.map((r) => ({ number: r.id + 1, winningTeam: r.winning_team, result: r.result })),
-});
+const detail = ({ data }: typeof MatchBody.Type): MatchDetail => {
+  const totals =
+    data.teams.length === 2 && data.kills && data.rounds.length ? roundStats(data.kills, data.rounds) : null;
+  return {
+    ...info(data),
+    players: data.players.map((p) => ({
+      ...matchPlayer(p),
+      rounds: totals && (totals.get(p.puuid) ?? { firstBloods: 0, multiKills: 0 }),
+    })),
+    rounds: data.rounds.map((r) => ({ number: r.id + 1, winningTeam: r.winning_team, result: r.result })),
+  };
+};
 
 const summaries = (
   { data }: typeof MatchListBody.Type,
