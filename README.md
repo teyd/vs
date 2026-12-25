@@ -1,5 +1,7 @@
 # valstats
 
+Production Worker: [vs.teyd.workers.dev](https://vs.teyd.workers.dev).
+
 A bare Valorant stats website: search by Riot ID (`name#tag`), rank and rating history, match scoreboards and leaderboards. Server-rendered with Effect UI in a Cloudflare Worker, no client JavaScript. A Durable Object caches answers from the unofficial [HenrikDev API](https://docs.henrikdev.xyz/) and keeps within its request budget.
 
 This site isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games.

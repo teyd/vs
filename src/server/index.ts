@@ -13,7 +13,7 @@ export { StatsObject };
 export default class Valstats extends Cloudflare.Worker<Valstats>()(
   "Valstats",
   {
-    name: "valstats",
+    name: "vs",
     main: import.meta.url,
     // Newest date the installed workerd (1.20261117.1) accepts.
     compatibility: { date: "2026-11-17" },
