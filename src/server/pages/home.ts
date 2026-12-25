@@ -1,5 +1,5 @@
 /** The search form, which doubles as the invalid-input state, and the redirect it submits to. */
-import { PLATFORMS, REGIONS } from "../../shared/api.ts";
+import { isRiotName, isRiotTag, PLATFORMS, REGIONS } from "../../shared/api.ts";
 import { PLATFORM_NAMES, playerPath, platformOf, REGION_NAMES } from "./format.ts";
 import { type H, NO_STORE, type Page } from "./layout.ts";
 
@@ -111,10 +111,8 @@ export const search = (params: URLSearchParams): { readonly location: string } |
   if (hash >= 0 && tag === "") [name, tag] = [name.slice(0, hash).trim(), name.slice(hash + 1).trim()];
   const form: Form = { name, tag, region: params.get("region") ?? "", platform: params.get("platform") ?? "pc" };
   const errors: FieldErrors = {
-    ...(/^[^/#?\p{Cc}]{1,32}$/u.test(name) && name !== "." && name !== ".."
-      ? {}
-      : { name: "Enter a name of 1 to 32 characters, without / # or ?." }),
-    ...(/^[\p{L}\p{N}]{1,8}$/u.test(tag) ? {} : { tag: "Enter a tag of 1 to 8 letters or digits." }),
+    ...(isRiotName(name) ? {} : { name: "Enter a name of 1 to 32 characters, without / # or ?." }),
+    ...(isRiotTag(tag) ? {} : { tag: "Enter a tag of 1 to 8 letters or digits." }),
     ...((REGIONS as ReadonlyArray<string>).includes(form.region) ? {} : { region: "Choose a region." }),
     ...((PLATFORMS as ReadonlyArray<string>).includes(form.platform) ? {} : { platform: "Choose a platform." }),
   };

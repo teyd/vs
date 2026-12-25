@@ -6,6 +6,11 @@ export const PLATFORMS = ["pc", "console"] as const;
 export type Region = (typeof REGIONS)[number];
 export type Platform = (typeof PLATFORMS)[number];
 
+/** No path or query characters, and no dot segments: URL parsing would resolve them into another upstream path. */
+export const isRiotName = (value: string): boolean =>
+  /^[^/#?\p{Cc}]{1,32}$/u.test(value) && value !== "." && value !== "..";
+export const isRiotTag = (value: string): boolean => /^[\p{L}\p{N}]{1,8}$/u.test(value);
+
 export class NotFound extends Schema.TaggedError<NotFound>()("NotFound", {}) {}
 export class RateLimited extends Schema.TaggedError<RateLimited>()("RateLimited", {
   retryAfterSeconds: Schema.Int,

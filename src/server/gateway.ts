@@ -1,5 +1,5 @@
 /** Owns the upstream budget: cache, stale-serve, backoff and merging of identical in-flight requests. */
-import { Clock, Context, Deferred, Effect, Layer, Option } from "effect";
+import { Clock, Context, Deferred, Effect, Layer, Option, Result } from "effect";
 import { type Meta, NotFound, RateLimited, type Read, UpstreamError } from "../shared/api.ts";
 import { initial, observe, readHeaders, take } from "./budget.ts";
 import { decodeResource } from "./decode.ts";
@@ -42,7 +42,10 @@ export class Gateway extends Context.Service<
             if (!taken.granted) return yield* limited(taken.retryAfterMs);
 
             const answered = yield* Effect.option(source.get(resource));
-            if (Option.isNone(answered)) return yield* fallback(new UpstreamError({ message: "upstream unreachable" }));
+            if (Option.isNone(answered)) {
+              yield* Effect.logWarning(`upstream unreachable: ${resource.kind}`);
+              return yield* fallback(new UpstreamError({ message: "upstream unreachable" }));
+            }
             const answer = answered.value;
             const arrived = yield* Clock.currentTimeMillis;
             const before = budget.blockedUntil;
@@ -56,13 +59,17 @@ export class Gateway extends Context.Service<
               return yield* Effect.fail(new NotFound());
             }
             if (answer.status !== 200) {
+              // Status and resource kind only: paths carry Riot IDs. A 401 or 403 means the key is wrong.
+              yield* Effect.logWarning(`upstream status ${answer.status}: ${resource.kind}`);
               return yield* fallback(new UpstreamError({ message: `upstream status ${answer.status}` }));
             }
             const decoded = decodeResource(resource, answer.body);
-            if (Option.isNone(decoded)) {
+            if (Result.isFailure(decoded)) {
+              // Field paths only, never the values found there.
+              yield* Effect.logWarning(`unexpected upstream response: ${resource.kind} ${decoded.failure}`);
               return yield* fallback(new UpstreamError({ message: "unexpected upstream response" }));
             }
-            const body = JSON.stringify(decoded.value);
+            const body = JSON.stringify(decoded.success);
             const { ttl, stale } = lifetime[resource.kind];
             yield* store.put(
               key,

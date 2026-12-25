@@ -1,5 +1,5 @@
 /** Decodes only the HenrikDev fields the pages need and maps them to the shared views. */
-import { Option, Schema } from "effect";
+import { Result, Schema } from "effect";
 import type {
   Account,
   LeaderboardPage,
@@ -207,11 +207,16 @@ const detail = ({ data }: typeof MatchBody.Type): MatchDetail => ({
   rounds: data.rounds.map((r) => ({ number: r.id + 1, winningTeam: r.winning_team, result: r.result })),
 });
 
-const summaries = ({ data }: typeof MatchListBody.Type, name: string, tag: string): Array<MatchSummary> =>
+const summaries = (
+  { data }: typeof MatchListBody.Type,
+  { name, tag, puuid }: { readonly name: string; readonly tag: string; readonly puuid?: string },
+): Array<MatchSummary> =>
   data.map((match) => {
-    const self = match.players.find(
-      (p) => p.name.toLowerCase() === name.toLowerCase() && p.tag.toLowerCase() === tag.toLowerCase(),
-    );
+    const self =
+      match.players.find((p) => p.puuid === puuid) ??
+      match.players.find(
+        (p) => p.name.toLowerCase() === name.toLowerCase() && p.tag.toLowerCase() === tag.toLowerCase(),
+      );
     return { ...info(match), player: self ? matchPlayer(self) : null };
   });
 
@@ -231,12 +236,21 @@ const leaderboard = ({ data, results }: typeof LeaderboardBody.Type, page: numbe
 });
 
 const using = <T extends Schema.ConstraintDecoder<unknown>, A>(schema: T, map: (body: T["Type"]) => A) => {
-  const decode = Schema.decodeUnknownOption(schema);
-  return (body: unknown): Option.Option<A> => Option.map(decode(body), map);
+  const decode = Schema.decodeUnknownResult(schema);
+  return (body: unknown): Result.Result<A, string> =>
+    Result.mapBoth(decode(body), { onSuccess: map, onFailure: (error) => paths(String(error)) });
 };
 
-/** None means the upstream answered with a shape we do not understand. */
-export const decodeResource = (resource: Resource, body: unknown): Option.Option<unknown> => {
+/** Keeps the "at [...]" lines of a schema error and drops the lines that quote response values. */
+const paths = (message: string): string =>
+  message
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("at "))
+    .join(", ");
+
+/** A failure means the upstream answered with a shape we do not understand; it names the fields. */
+export const decodeResource = (resource: Resource, body: unknown): Result.Result<unknown, string> => {
   switch (resource.kind) {
     case "account":
       return using(AccountBody, account)(body);
@@ -245,7 +259,7 @@ export const decodeResource = (resource: Resource, body: unknown): Option.Option
     case "history":
       return using(HistoryBody, history)(body);
     case "matches":
-      return using(MatchListBody, (decoded) => summaries(decoded, resource.name, resource.tag))(body);
+      return using(MatchListBody, (decoded) => summaries(decoded, resource))(body);
     case "match":
       return using(MatchBody, detail)(body);
     case "leaderboard":

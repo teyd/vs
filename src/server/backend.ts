@@ -3,6 +3,8 @@ import { Clock, Effect, Result } from "effect";
 import {
   type ErrorBody,
   InvalidRequest,
+  isRiotName,
+  isRiotTag,
   type MatchSummary,
   type OverviewSection,
   type Outcome,
@@ -25,8 +27,6 @@ import type { Resource } from "./resource.ts";
 
 export const MAX_LEADERBOARD_PAGE = 200;
 
-const NAME = /^[^/#?\p{Cc}]{1,32}$/u;
-const TAG = /^[\p{L}\p{N}]{1,8}$/u;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const errorBody = (error: StatsError): ErrorBody => {
@@ -60,14 +60,14 @@ export const makeBackend = Effect.gen(function* () {
       const region = yield* regionOf(query.region);
       const platform = yield* platformOf(query.platform);
       const { name, tag } = query;
-      if (!NAME.test(name) || !TAG.test(tag)) return yield* invalid("invalid Riot ID");
+      if (!isRiotName(name) || !isRiotTag(tag)) return yield* invalid("invalid Riot ID");
       const account = yield* read<Account>({ kind: "account", name, tag });
       const player = { region, platform, name, tag };
       const [rank, history, matches] = yield* Effect.all(
         [
           Effect.result(read<Rank>({ kind: "mmr", ...player })),
           Effect.result(read<ReadonlyArray<RankHistoryEntry>>({ kind: "history", ...player })),
-          Effect.result(read<ReadonlyArray<MatchSummary>>({ kind: "matches", ...player })),
+          Effect.result(read<ReadonlyArray<MatchSummary>>({ kind: "matches", ...player, puuid: account.data.puuid })),
         ],
         { concurrency: "unbounded" },
       );

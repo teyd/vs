@@ -9,6 +9,8 @@ export type Resource =
       readonly platform: Platform;
       readonly name: string;
       readonly tag: string;
+      /** Finds the player inside a match list, where the Riot ID may be an older one. Not part of the request. */
+      readonly puuid?: string;
     }
   | { readonly kind: "match"; readonly region: Region; readonly matchId: string }
   | { readonly kind: "leaderboard"; readonly region: Region; readonly platform: Platform; readonly page: number };
