@@ -23,8 +23,8 @@ const answering = (value: unknown) =>
     Effect.succeed<Outcome>({ ok: true, value: { data: value, meta: { source: "live", fetchedAt: 0, stale: true } } }),
   );
 
-const get = (path: string, layer: Layer.Layer<StatsApi> = sample, method = "GET") =>
-  handle(method, new URL(path, "http://valstats")).pipe(
+const get = (path: string, layer: Layer.Layer<StatsApi> = sample, method = "GET", ifNoneMatch?: string) =>
+  handle(method, new URL(path, "http://valstats"), ifNoneMatch).pipe(
     Effect.provide(layer),
     Effect.flatMap((response) => {
       const web = HttpServerResponse.toWeb(response);
@@ -78,7 +78,87 @@ describe("pages", () => {
       assert.include(page.headers.get("content-security-policy"), `'sha256-${hash}'`);
       assert.include(page.body, `<style>${STYLE}</style>`);
       assert.strictEqual(page.headers.get("x-content-type-options"), "nosniff");
-      assert.strictEqual(page.headers.get("cache-control"), "public, max-age=3600");
+      assert.strictEqual(page.headers.get("cross-origin-opener-policy"), "same-origin");
+      assert.strictEqual(page.headers.get("cross-origin-resource-policy"), "same-origin");
+    }),
+  );
+
+  const statics = "public, max-age=3600, stale-while-revalidate=86400, stale-if-error=86400";
+  const brief = "public, max-age=60, stale-while-revalidate=30, stale-if-error=300";
+  it.effect.each([
+    ["/", statics],
+    ["/about", statics],
+    ["/players/eu/SampleFox/DEMO", brief],
+    ["/leaderboard/eu", brief],
+    [`/matches/eu/${sampleMatchId(0)}`, "public, max-age=300, stale-while-revalidate=3600, stale-if-error=3600"],
+    ["/robots.txt", "public, max-age=86400"],
+    ["/leaderboard", "no-store"],
+  ])("caches %s as %s", ([path, value]) =>
+    Effect.gen(function* () {
+      assert.strictEqual((yield* get(path as string)).headers.get("cache-control"), value);
+    }),
+  );
+
+  it.effect("serves robots.txt", () =>
+    Effect.gen(function* () {
+      const robots = yield* get("/robots.txt");
+      assert.strictEqual(robots.status, 200);
+      assert.include(robots.headers.get("content-type"), "text/plain");
+      for (const path of ["/players/", "/matches/", "/leaderboard", "/search"]) {
+        assert.include(robots.body, `Disallow: ${path}\n`);
+      }
+    }),
+  );
+
+  it.effect("keeps player and match pages out of search engines", () =>
+    Effect.gen(function* () {
+      for (const path of ["/players/eu/SampleFox/DEMO", "/players/eu/Nobody/DEMO", `/matches/eu/${sampleMatchId(0)}`]) {
+        assert.strictEqual((yield* get(path)).headers.get("x-robots-tag"), "noindex");
+      }
+      assert.isNull((yield* get("/")).headers.get("x-robots-tag"));
+    }),
+  );
+
+  it.effect("answers 304 to a matching If-None-Match", () =>
+    Effect.gen(function* () {
+      const page = yield* get("/about");
+      const etag = page.headers.get("etag") ?? "";
+      assert.match(etag, /^W\/"[0-9a-f]{32}"$/);
+      for (const value of [etag, etag.slice(2), `"other", ${etag}`, "*"]) {
+        for (const method of ["GET", "HEAD"]) {
+          const again = yield* get("/about", sample, method, value);
+          assert.strictEqual(again.status, 304);
+          assert.strictEqual(again.body, "");
+          for (const name of ["etag", "cache-control", "content-security-policy", "cross-origin-opener-policy"]) {
+            assert.strictEqual(again.headers.get(name), page.headers.get(name));
+          }
+        }
+      }
+      assert.strictEqual((yield* get("/about", sample, "GET", 'W/"other"')).status, 200);
+      const missing = yield* get("/nope", sample, "GET", "*");
+      assert.strictEqual(missing.status, 404);
+      assert.isNull(missing.headers.get("etag"));
+    }),
+  );
+
+  it.effect("answers 503 with Retry-After when the shared budget is spent", () =>
+    Effect.gen(function* () {
+      const page = yield* get("/leaderboard/eu", failing({ _tag: "UpstreamBusy", retryAfterSeconds: 9 }));
+      assert.strictEqual(page.status, 503);
+      assert.strictEqual(page.headers.get("retry-after"), "9");
+      assert.strictEqual(page.headers.get("cache-control"), "no-store");
+    }),
+  );
+
+  it.effect("answers a crash with an uncached 500", () =>
+    Effect.gen(function* () {
+      const page = yield* get(
+        "/leaderboard/eu",
+        StatsApi.layer(() => Effect.die("boom")),
+      );
+      assert.strictEqual(page.status, 500);
+      assert.strictEqual(page.headers.get("cache-control"), "no-store");
+      assert.notInclude(page.body, "boom");
     }),
   );
 

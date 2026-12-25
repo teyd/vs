@@ -1,7 +1,7 @@
 /** The search form, which doubles as the invalid-input state, and the redirect it submits to. */
 import { isRiotName, isRiotTag, PLATFORMS, REGIONS } from "../../shared/api.ts";
 import { PLATFORM_NAMES, playerPath, platformOf, REGION_NAMES } from "./format.ts";
-import { type H, NO_STORE, type Page } from "./layout.ts";
+import { type H, NO_STORE, type Page, CACHE_STATIC } from "./layout.ts";
 
 export interface Form {
   readonly riotId: string;
@@ -64,7 +64,7 @@ export const homePage = (form: Form = EMPTY, errors: FieldErrors = {}): Page => 
     status: failed ? 400 : 200,
     title: failed ? "Check your search" : "Valorant player stats",
     description: "Look up a Valorant player's rank, rating history and recent matches.",
-    cacheControl: failed ? NO_STORE : "public, max-age=3600",
+    cacheControl: failed ? NO_STORE : CACHE_STATIC,
     body: (h) => [
       h.h1("Valorant player stats"),
       failed &&

@@ -9,6 +9,7 @@ export const sectionMessage = (error: ErrorBody): string => {
     case "NotFound":
       return "There is no data here for this player.";
     case "RateLimited":
+    case "UpstreamBusy":
       return `The request limit is used up. Reload in ${wait(error.retryAfterSeconds)}.`;
     case "UpstreamError":
       return "The data source did not answer properly. Reload in a moment.";
@@ -32,12 +33,19 @@ export const notFoundPage = (): Page =>
 export const methodNotAllowedPage = (): Page =>
   page(405, "Method not allowed", "Pages on this site can only be read.", { allow: "GET, HEAD" });
 
+export const crashedPage = (): Page =>
+  page(500, "Something went wrong", "This page could not be built. Reload in a moment.");
+
 export const errorPage = (error: ErrorBody): Page => {
   switch (error._tag) {
     case "NotFound":
       return notFoundPage();
     case "RateLimited":
       return page(429, "Too many requests", sectionMessage(error), {
+        "retry-after": String(error.retryAfterSeconds),
+      });
+    case "UpstreamBusy":
+      return page(503, "Data source busy", sectionMessage(error), {
         "retry-after": String(error.retryAfterSeconds),
       });
     case "UpstreamError":

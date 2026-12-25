@@ -34,6 +34,7 @@ export const errorBody = (error: StatsError): ErrorBody => {
     case "NotFound":
       return { _tag: error._tag };
     case "RateLimited":
+    case "UpstreamBusy":
       return { _tag: error._tag, retryAfterSeconds: error.retryAfterSeconds };
     default:
       return { _tag: error._tag, message: error.message };

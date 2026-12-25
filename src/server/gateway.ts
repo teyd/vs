@@ -1,13 +1,13 @@
 /** Owns the upstream budget: cache, stale-serve, backoff and merging of identical in-flight requests. */
 import { Clock, Context, Deferred, Effect, Layer, Option, Result } from "effect";
-import { type Meta, NotFound, RateLimited, type Read, UpstreamError } from "../shared/api.ts";
+import { type Meta, NotFound, UpstreamBusy, type Read, UpstreamError } from "../shared/api.ts";
 import { initial, observe, readHeaders, take } from "./budget.ts";
 import { decodeResource } from "./decode.ts";
 import { cacheKey, lifetime, NOT_FOUND_TTL, type Resource } from "./resource.ts";
 import { DataSource } from "./source.ts";
 import { type Entry, Store } from "./store.ts";
 
-export type GatewayError = NotFound | RateLimited | UpstreamError;
+export type GatewayError = NotFound | UpstreamBusy | UpstreamError;
 
 export class Gateway extends Context.Service<
   Gateway,
@@ -30,12 +30,12 @@ export class Gateway extends Context.Service<
         const fetchFresh = (resource: Resource, key: string, cached: Entry | undefined) =>
           Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis;
-            const fallback = (error: RateLimited | UpstreamError) =>
+            const fallback = (error: UpstreamBusy | UpstreamError) =>
               cached !== undefined && cached.body !== null && now < cached.staleUntil
                 ? Effect.succeed(served(cached.body, cached.fetchedAt, true))
                 : Effect.fail(error);
             const limited = (ms: number) =>
-              fallback(new RateLimited({ retryAfterSeconds: Math.max(1, Math.ceil(ms / 1000)) }));
+              fallback(new UpstreamBusy({ retryAfterSeconds: Math.max(1, Math.ceil(ms / 1000)) }));
 
             const taken = take(budget, now);
             budget = taken.budget;

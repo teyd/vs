@@ -78,7 +78,7 @@ describe("gateway", () => {
         meta: { source: "live", fetchedAt: 1000, stale: true },
       });
       const calls = state.calls;
-      assert.deepInclude(outcome(yield* read("Other")) as object, { _tag: "RateLimited", retryAfterSeconds: 60 });
+      assert.deepInclude(outcome(yield* read("Other")) as object, { _tag: "UpstreamBusy", retryAfterSeconds: 60 });
       assert.strictEqual(state.calls, calls);
     }).pipe(Effect.provide(layer));
   });
@@ -91,7 +91,7 @@ describe("gateway", () => {
       assert.deepInclude(outcome(yield* read("a")) as object, { _tag: "NotFound" });
       assert.strictEqual(state.calls, 1);
       yield* read("b");
-      assert.deepInclude(outcome(yield* read("c")) as object, { _tag: "RateLimited" });
+      assert.deepInclude(outcome(yield* read("c")) as object, { _tag: "UpstreamBusy" });
       assert.strictEqual(state.calls, 2);
     }).pipe(Effect.provide(layer));
   });

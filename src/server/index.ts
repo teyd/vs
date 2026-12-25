@@ -19,6 +19,8 @@ export default class Valstats extends Cloudflare.Worker<Valstats>()(
     compatibility: { date: "2026-11-17" },
     observability: { enabled: true },
     dev: { port: 8787 },
+    // Workers Cache answers from the edge without running the Worker, so hits skip the visitor limiter.
+    cache: { enabled: true, crossVersionCache: false },
   },
   // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- Alchemy's DurableObject class type carries `any` in its requirements
   Effect.gen(function* () {
@@ -28,7 +30,8 @@ export default class Valstats extends Cloudflare.Worker<Valstats>()(
         const request = yield* HttpServerRequest.HttpServerRequest;
         const visitor = request.headers["cf-connecting-ip"] ?? "local";
         const stats = StatsApi.layer((query: Query) => objects.getByName("global").query(query, visitor));
-        return yield* handle(request.method, new URL(request.url, "http://valstats")).pipe(Effect.provide(stats));
+        const url = new URL(request.url, "http://valstats");
+        return yield* handle(request.method, url, request.headers["if-none-match"]).pipe(Effect.provide(stats));
       }),
     };
   }),

@@ -1,7 +1,7 @@
 import { type LeaderboardPage, type Platform, PLATFORMS, type Read, REGIONS } from "../../shared/api.ts";
 import { MAX_LEADERBOARD_PAGE } from "../backend.ts";
 import { formatNumber, leaderboardPath, PLATFORM_NAMES, playerPath, REGION_NAMES, tierName } from "./format.ts";
-import { type H, NO_STORE, type Page } from "./layout.ts";
+import { type H, NO_STORE, type Page, CACHE_LIVE } from "./layout.ts";
 import { dataNotices, riotName, table, time } from "./parts.ts";
 
 const switcher = <A extends string>(
@@ -32,7 +32,7 @@ export const leaderboardPage = (region: string, platform: Platform, { data, meta
     status: 200,
     title: `${name} leaderboard, page ${data.page}`,
     description: `Valorant ${PLATFORM_NAMES[platform]} leaderboard for ${name}.`,
-    cacheControl: meta.stale ? NO_STORE : "public, max-age=60",
+    cacheControl: meta.stale ? NO_STORE : CACHE_LIVE,
     body: (h) => [
       h.h1(`${name} leaderboard`),
       switcher(

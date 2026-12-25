@@ -10,7 +10,7 @@ import { NO_STORE, type Page, renderDocument, STYLE } from "./pages/layout.ts";
 import { leaderboardPage } from "./pages/leaderboard.ts";
 import { matchPage } from "./pages/match.ts";
 import { playerPage } from "./pages/player.ts";
-import { errorPage, methodNotAllowedPage, notFoundPage } from "./pages/status.ts";
+import { crashedPage, errorPage, methodNotAllowedPage, notFoundPage } from "./pages/status.ts";
 import { StatsApi } from "./stats-api.ts";
 
 let styleHash: Promise<string> | undefined;
@@ -19,6 +19,29 @@ const hashStyle = () =>
     .digest("SHA-256", new TextEncoder().encode(STYLE))
     .then((digest) => btoa(String.fromCharCode(...new Uint8Array(digest)))));
 
+const ROBOTS = `User-agent: *
+Disallow: /players/
+Disallow: /matches/
+Disallow: /leaderboard
+Disallow: /search
+`;
+const ROBOTS_CACHE = "public, max-age=86400";
+
+/** Weak, because the edge may re-encode the body. */
+const entityTag = (body: string) =>
+  Effect.promise(async () => {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
+    const hex = Array.from(new Uint8Array(digest, 0, 16), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return `W/"${hex}"`;
+  });
+
+/** `If-None-Match` uses the weak comparison: the `W/` prefix is ignored (RFC 9110 §13.1.2). */
+const matchesTag = (ifNoneMatch: string, etag: string): boolean => {
+  if (ifNoneMatch.trim() === "*") return true;
+  const opaque = etag.slice(2);
+  return (ifNoneMatch.match(/(?:W\/)?"[^"]*"/g) ?? []).some((tag) => tag.replace(/^W\//, "") === opaque);
+};
+
 const securityHeaders = Effect.map(Effect.promise(hashStyle), (hash): Record<string, string> => ({
   "content-security-policy": `default-src 'none'; style-src 'sha256-${hash}'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
   "x-content-type-options": "nosniff",
@@ -26,6 +49,8 @@ const securityHeaders = Effect.map(Effect.promise(hashStyle), (hash): Record<str
   "referrer-policy": "same-origin",
   "permissions-policy": "camera=(), geolocation=(), microphone=()",
   "strict-transport-security": "max-age=31536000",
+  "cross-origin-opener-policy": "same-origin",
+  "cross-origin-resource-policy": "same-origin",
 }));
 
 const decodeSegment = (segment: string): string => {
@@ -63,25 +88,56 @@ const resolve = (url: URL) =>
     return notFoundPage();
   });
 
-const respond = (page: Page) =>
+interface Reply {
+  readonly status: number;
+  readonly contentType: string;
+  readonly body: string;
+  readonly headers: Readonly<Record<string, string>>;
+}
+
+/** Cacheable 200s get an entity tag and answer a matching `If-None-Match` with 304. */
+const send = ({ status, contentType, body, headers }: Reply, ifNoneMatch: string | undefined) =>
   Effect.gen(function* () {
-    const html = yield* renderDocument(page);
-    return HttpServerResponse.text(html, {
-      status: page.status,
-      contentType: "text/html; charset=utf-8",
-      headers: { ...(yield* securityHeaders), "cache-control": page.cacheControl, ...page.headers },
-    });
+    const all = { ...(yield* securityHeaders), ...headers };
+    if (status !== 200 || headers["cache-control"] === NO_STORE) {
+      return HttpServerResponse.text(body, { status, contentType, headers: all });
+    }
+    const etag = yield* entityTag(body);
+    if (ifNoneMatch !== undefined && matchesTag(ifNoneMatch, etag)) {
+      return HttpServerResponse.empty({ status: 304, headers: { ...all, etag } });
+    }
+    return HttpServerResponse.text(body, { status, contentType, headers: { ...all, etag } });
   });
 
-export const handle = (method: string, url: URL) =>
+const render = (page: Page, extra: Readonly<Record<string, string>>) =>
+  Effect.map(renderDocument(page), (body): Reply => ({
+    status: page.status,
+    contentType: "text/html; charset=utf-8",
+    body,
+    headers: { ...extra, "cache-control": page.cacheControl, ...page.headers },
+  }));
+
+export const handle = (method: string, url: URL, ifNoneMatch?: string) =>
   Effect.gen(function* () {
-    if (method !== "GET" && method !== "HEAD") return yield* respond(methodNotAllowedPage());
+    // Player and match pages name people, so search engines are told to leave them out.
+    const extra: Record<string, string> = /^\/(players|matches)\//.test(url.pathname)
+      ? { "x-robots-tag": "noindex" }
+      : {};
+    if (method !== "GET" && method !== "HEAD") {
+      return yield* send(yield* render(methodNotAllowedPage(), extra), undefined);
+    }
+    if (url.pathname === "/robots.txt") {
+      const robots = { status: 200, contentType: "text/plain; charset=utf-8", body: ROBOTS };
+      return yield* send({ ...robots, headers: { "cache-control": ROBOTS_CACHE } }, ifNoneMatch);
+    }
     const found = yield* resolve(url).pipe(
       Effect.catch((error: StatsError) => Effect.succeed(errorPage(errorBody(error)))),
+      // A bug must still answer with our headers: without Cache-Control the edge would guess a lifetime.
+      Effect.catchDefect((defect) => Effect.as(Effect.logError(defect), crashedPage())),
     );
-    if (!("location" in found)) return yield* respond(found);
+    if (!("location" in found)) return yield* send(yield* render(found, extra), ifNoneMatch);
     return HttpServerResponse.empty({
       status: 303,
-      headers: { ...(yield* securityHeaders), location: found.location, "cache-control": NO_STORE },
+      headers: { ...(yield* securityHeaders), ...extra, location: found.location, "cache-control": NO_STORE },
     });
   });

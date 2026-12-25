@@ -1,7 +1,7 @@
 import { lifetime, NOT_FOUND_TTL } from "../resource.ts";
 import { MAX_ENTRIES } from "../store.ts";
 import { VISITOR_LIMIT } from "../limiter.ts";
-import type { Page } from "./layout.ts";
+import { CACHE_STATIC, type Page } from "./layout.ts";
 
 const duration = (ms: number): string => {
   const [size, unit] =
@@ -23,7 +23,7 @@ export const aboutPage = (): Page => ({
   status: 200,
   title: "About and privacy",
   description: "Who runs the data, what is cached and for how long.",
-  cacheControl: "public, max-age=3600",
+  cacheControl: CACHE_STATIC,
   body: (h) => [
     h.h1("About & privacy"),
     h.p("This site isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games."),
@@ -50,6 +50,13 @@ export const aboutPage = (): Page => ({
       ]),
     h.p(
       `A "not found" answer is remembered for ${duration(NOT_FOUND_TTL)}. Expired entries are deleted at the next cleanup, which runs as new data is stored.`,
+    ),
+    h.h2("Cached pages"),
+    h.p(
+      "Finished pages may also be cached in your browser and at Cloudflare's edge, on top of the data above. The home and about pages: 1 hour, then up to 1 more day. Player and leaderboard pages: 1 minute, then 30 seconds while they are refreshed, or 5 minutes if refreshing fails. Match pages: 5 minutes, then up to 1 more hour. Stale or incomplete pages and errors are not cached.",
+    ),
+    h.p(
+      "A cached page can therefore still show a player's name for as long as these windows after they hide their identity.",
     ),
     h.h2("Visitors"),
     h.p(

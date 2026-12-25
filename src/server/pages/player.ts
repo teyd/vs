@@ -8,7 +8,7 @@ import type {
   Read,
 } from "../../shared/api.ts";
 import { formatChange, formatNumber, matchPath, PLATFORM_NAMES, REGION_NAMES } from "./format.ts";
-import { type Child, type H, NO_STORE, type Page } from "./layout.ts";
+import { type Child, type H, NO_STORE, type Page, CACHE_LIVE } from "./layout.ts";
 import { dataNotices, riotName, table, time } from "./parts.ts";
 import { sectionMessage } from "./status.ts";
 
@@ -99,7 +99,7 @@ export const playerPage = (region: string, platform: Platform, { data, meta }: R
     status: 200,
     title: `${riotId} – player stats`,
     description: `Rank, rating history and recent matches of ${riotId}.`,
-    cacheControl: meta.stale || data.unavailable.length > 0 ? NO_STORE : "public, max-age=60",
+    cacheControl: meta.stale || data.unavailable.length > 0 ? NO_STORE : CACHE_LIVE,
     body: (h) => [
       h.h1.children([riotName(h, account.name), h.span.attr("translate", "no").children(`#${account.tag}`)]),
       h.p(`Level ${account.level}, ${REGION_NAMES[region] ?? region}, ${PLATFORM_NAMES[platform]}`),

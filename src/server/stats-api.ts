@@ -12,6 +12,7 @@ import {
   RateLimited,
   type Read,
   type StatsError,
+  UpstreamBusy,
   UpstreamError,
 } from "../shared/api.ts";
 
@@ -21,6 +22,8 @@ export const toError = (body: ErrorBody): StatsError => {
       return new NotFound();
     case "RateLimited":
       return new RateLimited({ retryAfterSeconds: body.retryAfterSeconds });
+    case "UpstreamBusy":
+      return new UpstreamBusy({ retryAfterSeconds: body.retryAfterSeconds });
     case "UpstreamError":
       return new UpstreamError({ message: body.message });
     case "InvalidRequest":

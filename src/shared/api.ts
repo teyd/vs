@@ -15,17 +15,22 @@ export class NotFound extends Schema.TaggedError<NotFound>()("NotFound", {}) {}
 export class RateLimited extends Schema.TaggedError<RateLimited>()("RateLimited", {
   retryAfterSeconds: Schema.Int,
 }) {}
+/** The shared upstream budget is spent. `RateLimited` is one visitor's own limit. */
+export class UpstreamBusy extends Schema.TaggedError<UpstreamBusy>()("UpstreamBusy", {
+  retryAfterSeconds: Schema.Int,
+}) {}
 export class UpstreamError extends Schema.TaggedError<UpstreamError>()("UpstreamError", { message: Schema.String }) {}
 export class InvalidRequest extends Schema.TaggedError<InvalidRequest>()("InvalidRequest", {
   message: Schema.String,
 }) {}
 
-export type StatsError = NotFound | RateLimited | UpstreamError | InvalidRequest;
+export type StatsError = NotFound | RateLimited | UpstreamBusy | UpstreamError | InvalidRequest;
 
 /** Plain form of a StatsError, as it crosses the Durable Object RPC boundary and JSON. */
 export type ErrorBody =
   | { readonly _tag: "NotFound" }
   | { readonly _tag: "RateLimited"; readonly retryAfterSeconds: number }
+  | { readonly _tag: "UpstreamBusy"; readonly retryAfterSeconds: number }
   | { readonly _tag: "UpstreamError"; readonly message: string }
   | { readonly _tag: "InvalidRequest"; readonly message: string };
 

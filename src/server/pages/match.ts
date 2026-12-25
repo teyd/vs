@@ -1,6 +1,6 @@
 import type { MatchDetail, MatchPlayer, Read, Team } from "../../shared/api.ts";
 import { formatNumber, percent, playerPath, ratio, REGION_NAMES } from "./format.ts";
-import { type H, NO_STORE, type Page } from "./layout.ts";
+import { type H, NO_STORE, type Page, CACHE_MATCH } from "./layout.ts";
 import { dataNotices, riotName, table, time } from "./parts.ts";
 
 const playerCell = (h: H, region: string, player: MatchPlayer) =>
@@ -75,7 +75,7 @@ export const matchPage = (region: string, { data, meta }: Read<MatchDetail>): Pa
     status: 200,
     title: `${heading} – match scoreboard`,
     description: `Scoreboard of a ${data.queue} match on ${data.map}.`,
-    cacheControl: meta.stale ? NO_STORE : "public, max-age=300",
+    cacheControl: meta.stale ? NO_STORE : CACHE_MATCH,
     body: (h) => [
       h.h1(heading),
       h.p.children([

@@ -16,6 +16,10 @@ export interface Page {
 }
 
 export const NO_STORE = "no-store";
+/** For Workers Cache and browsers. No `s-maxage` or `must-revalidate`: they would forbid serving stale. */
+export const CACHE_STATIC = "public, max-age=3600, stale-while-revalidate=86400, stale-if-error=86400";
+export const CACHE_LIVE = "public, max-age=60, stale-while-revalidate=30, stale-if-error=300";
+export const CACHE_MATCH = "public, max-age=300, stale-while-revalidate=3600, stale-if-error=3600";
 
 export const STYLE = `:root{color-scheme:dark;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;line-height:1.5}
 body{max-width:62rem;margin:0 auto;padding:0 max(1rem,env(safe-area-inset-right)) 2rem max(1rem,env(safe-area-inset-left));overflow-wrap:break-word}
