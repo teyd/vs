@@ -11,7 +11,7 @@ mise exec -- pnpm install
 mise exec -- pnpm dev      # http://localhost:8787 (the next free port if taken)
 ```
 
-No key or Cloudflare account is needed. Without a key the site serves invented, labelled sample data: `SampleFox#DEMO` and `SampleOwl#DEMO` in Europe.
+No key or Cloudflare account is needed, and `pnpm dev` keeps its state in `.alchemy/` even when an account is configured. Without a key the site serves invented, labelled sample data: `SampleFox#DEMO` and `SampleOwl#DEMO` in Europe.
 
 For real data, put the key in `.env.local` (never committed):
 
@@ -42,8 +42,8 @@ mise exec -- pnpm test
 
 ## Deploy
 
-1. Add to `.env.local`: `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` and `HENRIK_API_KEY`.
-   The token needs to edit Workers Scripts and the Secrets Store on that account, because Alchemy also deploys its own state store Worker there.
+1. Log in once with `mise exec -- pnpm exec alchemy login`; no API token is needed then. Add `CLOUDFLARE_ACCOUNT_ID` and `HENRIK_API_KEY` to `.env.local`.
+   Without a login (CI), set `CLOUDFLARE_API_TOKEN` too; it needs to edit Workers Scripts and the Secrets Store, because Alchemy also deploys its own state store Worker.
 2. Preview the changes: `mise exec -- pnpm run plan`
 3. Deploy the `prod` stage: `mise exec -- pnpm run deploy` (with `run`; `pnpm deploy` is a different pnpm command).
 
