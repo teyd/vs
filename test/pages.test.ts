@@ -1,0 +1,227 @@
+import { createHash } from "node:crypto";
+import { assert, describe, it } from "@effect/vitest";
+import { Effect, Layer } from "effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { handle } from "../src/server/app.ts";
+import { makeBackend } from "../src/server/backend.ts";
+import { sampleMatchId } from "../src/server/fixtures.ts";
+import { Gateway } from "../src/server/gateway.ts";
+import { STYLE } from "../src/server/pages/layout.ts";
+import { sampleSource } from "../src/server/source.ts";
+import { StatsApi } from "../src/server/stats-api.ts";
+import { Store } from "../src/server/store.ts";
+import type { ErrorBody, Outcome, Query } from "../src/shared/api.ts";
+import { sqlite } from "./sqlite.ts";
+
+const gateway = Gateway.layer(1000).pipe(Layer.provide([sampleSource, Store.layer.pipe(Layer.provide(sqlite))]));
+const sample = Layer.unwrap(
+  Effect.map(makeBackend, (backend) => StatsApi.layer((query: Query) => backend.query(query, "test"))),
+).pipe(Layer.provide(gateway));
+const failing = (error: ErrorBody) => StatsApi.layer(() => Effect.succeed<Outcome>({ ok: false, error }));
+const answering = (value: unknown) =>
+  StatsApi.layer(() =>
+    Effect.succeed<Outcome>({ ok: true, value: { data: value, meta: { source: "live", fetchedAt: 0, stale: true } } }),
+  );
+
+const get = (path: string, layer: Layer.Layer<StatsApi> = sample, method = "GET") =>
+  handle(method, new URL(path, "http://valstats")).pipe(
+    Effect.provide(layer),
+    Effect.flatMap((response) => {
+      const web = HttpServerResponse.toWeb(response);
+      return Effect.map(
+        Effect.promise(() => web.text()),
+        (body) => ({ status: web.status, headers: web.headers, body }),
+      );
+    }),
+  );
+
+const EVIL = '<script>alert("x")</script>&';
+const stats = {
+  score: 1,
+  kills: 1,
+  deaths: 1,
+  assists: 1,
+  headshots: 0,
+  bodyshots: 0,
+  legshots: 0,
+  damageDealt: 1,
+  damageReceived: 1,
+};
+
+describe("pages", () => {
+  it.effect.each([
+    ["/", "Search player"],
+    ["/about", "endorsed by Riot Games"],
+    ["/players/eu/SampleFox/DEMO", "Rating history"],
+    [`/matches/eu/${sampleMatchId(0)}`, "Hidden player"],
+    ["/leaderboard/eu?page=2", "Page 2 of 2"],
+  ])("renders %s", ([path, text]) =>
+    Effect.gen(function* () {
+      const page = yield* get(path as string);
+      assert.strictEqual(page.status, 200);
+      assert.include(page.body, text as string);
+      assert.include(page.body, '<html lang="en"');
+      assert.notInclude(page.body, "<script");
+    }),
+  );
+
+  it.effect("labels sample data", () =>
+    Effect.gen(function* () {
+      assert.include((yield* get("/players/eu/SampleFox/DEMO")).body, "Sample data.");
+    }),
+  );
+
+  it.effect("sends security headers with a style hash that matches the stylesheet", () =>
+    Effect.gen(function* () {
+      const page = yield* get("/");
+      const hash = createHash("sha256").update(STYLE).digest("base64");
+      assert.include(page.headers.get("content-security-policy"), `'sha256-${hash}'`);
+      assert.include(page.body, `<style>${STYLE}</style>`);
+      assert.strictEqual(page.headers.get("x-content-type-options"), "nosniff");
+      assert.strictEqual(page.headers.get("cache-control"), "public, max-age=3600");
+    }),
+  );
+
+  it.effect.each([
+    ["/nope", 404],
+    ["/players/eu/Nobody/DEMO", 404],
+    ["/players/xx/SampleFox/DEMO", 400],
+    ["/leaderboard/eu?page=0", 400],
+    ["/matches/eu/not-an-id", 400],
+  ])("answers %s with %i", ([path, status]) =>
+    Effect.gen(function* () {
+      const page = yield* get(path as string);
+      assert.strictEqual(page.status, status);
+      assert.strictEqual(page.headers.get("cache-control"), "no-store");
+    }),
+  );
+
+  it.effect("sends Retry-After when rate limited", () =>
+    Effect.gen(function* () {
+      const page = yield* get("/leaderboard/eu", failing({ _tag: "RateLimited", retryAfterSeconds: 42 }));
+      assert.strictEqual(page.status, 429);
+      assert.strictEqual(page.headers.get("retry-after"), "42");
+      assert.include(page.body, "42 seconds");
+    }),
+  );
+
+  it.effect("answers 502 when the source fails", () =>
+    Effect.gen(function* () {
+      const page = yield* get("/leaderboard/eu", failing({ _tag: "UpstreamError", message: "boom" }));
+      assert.strictEqual(page.status, 502);
+      assert.notInclude(page.body, "boom");
+    }),
+  );
+
+  it.effect("answers 405 to other methods", () =>
+    Effect.gen(function* () {
+      assert.strictEqual((yield* get("/", sample, "POST")).status, 405);
+    }),
+  );
+
+  it.effect("shows missing sections and stale data on a player page", () =>
+    Effect.gen(function* () {
+      const account = { puuid: "p", region: "eu", name: EVIL, tag: "T", level: 1, cardId: "", titleId: "" };
+      const page = yield* get(
+        "/players/eu/x/T",
+        answering({
+          account,
+          rank: null,
+          history: [],
+          matches: null,
+          unavailable: [{ section: "rank", error: { _tag: "RateLimited", retryAfterSeconds: 7 } }],
+        }),
+      );
+      assert.strictEqual(page.status, 200);
+      assert.include(page.body, "Reload in 7 seconds");
+      assert.include(page.body, "No ranked matches recorded.");
+      assert.include(page.body, "Stale data.");
+      assert.notInclude(page.body, "<script");
+      assert.include(page.body, "&lt;script&gt;");
+      assert.strictEqual(page.headers.get("cache-control"), "no-store");
+    }),
+  );
+
+  it.effect("escapes player names on leaderboard and match pages, and never links hidden players", () =>
+    Effect.gen(function* () {
+      const entry = { rr: 1, wins: 1, tierId: 27, banned: false };
+      const board = yield* get(
+        "/leaderboard/eu",
+        answering({
+          page: 1,
+          pageSize: 100,
+          total: 2,
+          updatedAt: "",
+          entries: [
+            { ...entry, rank: 1, player: { puuid: null, name: EVIL, tag: '"><b>' } },
+            { ...entry, rank: 2, player: null },
+          ],
+        }),
+      );
+      assert.notInclude(board.body, "<script");
+      assert.notInclude(board.body, '"><b>');
+      assert.strictEqual(board.body.match(/href="\/players\//g)?.length, 1);
+      const match = yield* get(
+        `/matches/eu/${sampleMatchId(0)}`,
+        answering({
+          matchId: sampleMatchId(0),
+          map: "Bind",
+          queue: "Competitive",
+          startedAt: "",
+          lengthMs: 0,
+          completed: true,
+          season: "",
+          rounds: [],
+          teams: [{ teamId: "Red", won: true, roundsWon: 13, roundsLost: 0 }],
+          players: [
+            {
+              puuid: null,
+              name: null,
+              tag: null,
+              teamId: "Red",
+              agent: EVIL,
+              tier: { id: 3, name: "Iron 1" },
+              level: null,
+              stats,
+            },
+          ],
+        }),
+      );
+      assert.notInclude(match.body, "<script");
+      assert.include(match.body, "Hidden player");
+      assert.notInclude(match.body, 'href="/players/');
+    }),
+  );
+
+  it.effect("keeps the platform on console leaderboard links", () =>
+    Effect.gen(function* () {
+      const page = yield* get("/leaderboard/eu?platform=console");
+      assert.include(page.body, 'href="/players/eu/SamplePlayer1/DEMO?platform=console"');
+      assert.include(page.body, 'href="/leaderboard/eu?platform=console&amp;page=2"');
+    }),
+  );
+});
+
+describe("search form", () => {
+  it.effect.each([
+    ["name=SampleFox&tag=DEMO&region=eu&platform=pc", "/players/eu/SampleFox/DEMO"],
+    ["name=Sample+Fox&tag=%23DEMO&region=na&platform=console", "/players/na/Sample%20Fox/DEMO?platform=console"],
+    ["name=SampleOwl%23DEMO&tag=&region=eu", "/players/eu/SampleOwl/DEMO"],
+  ])("redirects %s", ([query, location]) =>
+    Effect.gen(function* () {
+      const response = yield* get(`/search?${query}`);
+      assert.strictEqual(response.status, 303);
+      assert.strictEqual(response.headers.get("location"), location);
+    }),
+  );
+
+  it.effect("shows the form again with what is wrong, escaping the input", () =>
+    Effect.gen(function* () {
+      const page = yield* get(`/search?name=${encodeURIComponent('"><img>')}&tag=&region=eu`);
+      assert.strictEqual(page.status, 400);
+      assert.include(page.body, 'aria-invalid="true"');
+      assert.include(page.body, 'value="&quot;&gt;&lt;img&gt;"');
+      assert.notInclude(page.body, "<img>");
+    }),
+  );
+});

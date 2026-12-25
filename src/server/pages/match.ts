@@ -1,0 +1,94 @@
+import type { MatchDetail, MatchPlayer, Read, Team } from "../../shared/api.ts";
+import { formatNumber, percent, playerPath, ratio, REGION_NAMES } from "./format.ts";
+import { type H, NO_STORE, type Page } from "./layout.ts";
+import { dataNotices, riotName, table, time } from "./parts.ts";
+
+const playerCell = (h: H, region: string, player: MatchPlayer) =>
+  h.td.children(
+    player.name === null || player.tag === null
+      ? "Hidden player"
+      : h.a
+          .attr("href", playerPath(region, player.name, player.tag))
+          .children([riotName(h, player.name), `#${player.tag}`]),
+  );
+
+const scoreboard = (h: H, region: string, team: Team, players: ReadonlyArray<MatchPlayer>, rounds: number) => {
+  const title = `${team.teamId} team`;
+  return h.section.key(team.teamId).children([
+    h.h2.children([
+      `${title}, ${team.roundsWon} rounds `,
+      h.span.class(team.won ? "win" : "loss").children(team.won ? "(won)" : "(did not win)"),
+    ]),
+    table(h, {
+      label: `${title} scoreboard`,
+      columns: [
+        ["Player"],
+        ["Agent"],
+        ["Rank"],
+        ["ACS", "n"],
+        ["K", "n"],
+        ["D", "n"],
+        ["A", "n"],
+        ["K/D", "n"],
+        ["HS%", "n"],
+        ["Damage", "n"],
+      ],
+      rows: players
+        .filter((player) => player.teamId === team.teamId)
+        .toSorted((a, b) => b.stats.score - a.stats.score)
+        .map((player, index) => {
+          const s = player.stats;
+          const numbers = [
+            formatNumber(s.score / Math.max(1, rounds)),
+            String(s.kills),
+            String(s.deaths),
+            String(s.assists),
+            ratio(s.kills, s.deaths),
+            percent(s.headshots, s.headshots + s.bodyshots + s.legshots),
+            formatNumber(s.damageDealt),
+          ];
+          return h.tr
+            .key(String(index))
+            .children([
+              playerCell(h, region, player),
+              h.td(player.agent),
+              h.td(player.tier.name),
+              ...numbers.map((value, i) => h.td.key(String(i)).class("n").children(value)),
+            ]);
+        }),
+    }),
+  ]);
+};
+
+export const matchPage = (region: string, { data, meta }: Read<MatchDetail>): Page => {
+  const rounds = data.rounds.length;
+  const score = data.teams.map((team) => team.roundsWon).join(":");
+  return {
+    status: 200,
+    title: `${data.map} ${score} – match scoreboard`,
+    description: `Scoreboard of a ${data.queue} match on ${data.map}.`,
+    cacheControl: meta.stale ? NO_STORE : "public, max-age=300",
+    body: (h) => [
+      h.h1(`${data.map}, ${score}`),
+      h.p.children([
+        `${data.queue}, ${REGION_NAMES[region] ?? region}, ${Math.round(data.lengthMs / 60_000)} minutes, `,
+        time(h, data.startedAt),
+        data.completed ? "" : " (not completed)",
+      ]),
+      ...dataNotices(h, meta),
+      ...data.teams.map((team) => scoreboard(h, region, team, data.players, rounds)),
+      ...(rounds > 0
+        ? [
+            h.h2("Rounds"),
+            h.ol
+              .class("rounds")
+              .children(
+                data.rounds.map((round) =>
+                  h.li.key(String(round.number)).children(`${round.winningTeam}, ${round.result}`),
+                ),
+              ),
+          ]
+        : []),
+    ],
+  };
+};

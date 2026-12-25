@@ -1,0 +1,98 @@
+/** Server rendering of one page with Effect UI, plus the document shell around it. No client JavaScript. */
+import { Effect, Schema } from "effect";
+import { type Component, Head, type View } from "effect/ui";
+import { Html, HtmlHead, HtmlServer } from "effect/ui/html";
+
+export type H = Component.ViewHelper<unknown, never, Html.Elements, {}, never, {}>;
+export type Child = View.Content<never, unknown> | string | false;
+
+export interface Page {
+  readonly status: number;
+  readonly title: string;
+  readonly description: string;
+  readonly cacheControl: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly body: (h: H) => ReadonlyArray<Child>;
+}
+
+export const NO_STORE = "no-store";
+
+export const STYLE = `:root{color-scheme:dark;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;line-height:1.5}
+body{max-width:62rem;margin:0 auto;padding:0 max(1rem,env(safe-area-inset-right)) 2rem max(1rem,env(safe-area-inset-left));overflow-wrap:break-word}
+h1{font-size:1.5rem;margin:1.5rem 0 .5rem;text-wrap:balance}
+h2{font-size:1.15rem;margin:2rem 0 .5rem}
+nav ul,.links{display:flex;flex-wrap:wrap;gap:0 1rem;list-style:none;margin:0;padding:.75rem 0}
+[aria-current=page]{font-weight:700;text-decoration:none}
+a{touch-action:manipulation}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:2px solid #fc6;outline-offset:2px}
+.skip{position:absolute;left:-999rem}
+.skip:focus{position:static}
+input,select,button{font:inherit;padding:.25rem .5rem;max-width:100%}
+select{background:Canvas;color:CanvasText}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;white-space:nowrap}
+th,td{padding:.25rem .5rem;text-align:left;border-bottom:1px solid #444}
+.wrap{white-space:normal}
+.n{text-align:right;font-variant-numeric:tabular-nums}
+.win{color:#8d8}
+.error{display:block}
+.loss{color:#f99}
+.notice{border:1px dashed #fc6;padding:.25rem .75rem}
+.rounds{columns:12rem;padding-left:3ch}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:0 1rem}
+dd{margin:0}
+footer{margin-top:3rem;border-top:1px solid #444}
+@view-transition{navigation:auto}
+@media (prefers-reduced-motion:reduce){@view-transition{navigation:none}}`;
+
+const nav = (h: H) =>
+  h.header.children([
+    h.a.class("skip").attr("href", "#main").children("Skip to content"),
+    h.nav
+      .attr("aria-label", "Site")
+      .children(
+        h.ul.children([
+          h.li.children(h.a.attr("href", "/").children("Player search")),
+          h.li.children(h.a.attr("href", "/leaderboard/eu").children("Leaderboard")),
+          h.li.children(h.a.attr("href", "/about").children("About & privacy")),
+        ]),
+      ),
+  ]);
+
+const footer = (h: H) =>
+  h.footer.children([
+    h.p.children("This site isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games."),
+    h.p.children([
+      "Data from the unofficial ",
+      h.a.attr("href", "https://docs.henrikdev.xyz/").attr("rel", "noreferrer").children("HenrikDev API"),
+      ".",
+    ]),
+  ]);
+
+const Document = Html.component({
+  name: "Page",
+  props: Schema.Any,
+  model: Schema.Any,
+  message: Schema.Never,
+}).make({
+  init: ($) => $.props as Page,
+  update: ($) => $.model,
+  head: ($) => [
+    HtmlHead.lang("en"),
+    Head.title(($.model as Page).title),
+    HtmlHead.meta({ name: "description", content: ($.model as Page).description }),
+  ],
+  view: (h, model) =>
+    h.div.children([nav(h as H), h.main.attr("id", "main").children((model as Page).body(h as H)), footer(h as H)]),
+});
+
+export const renderDocument = (page: Page) =>
+  (
+    HtmlServer.renderToHtml(Document, page, { static: true, budget: 0 }) as Effect.Effect<HtmlServer.Rendered<Page>>
+  ).pipe(
+    Effect.map(
+      ({ head, html, htmlAttributes }) =>
+        `<!doctype html><html ${htmlAttributes}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#121212"><link rel="icon" href="data:,">${head}<style>${STYLE}</style></head><body>${html}</body></html>`,
+    ),
+  );

@@ -1,0 +1,49 @@
+import { PLATFORMS, type Platform } from "../../shared/api.ts";
+
+const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
+const whole = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const signed = new Intl.NumberFormat("en-US", { signDisplay: "exceptZero" });
+
+export const formatDate = (value: string | number): string => {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "unknown" : `${dateTime.format(date)} UTC`;
+};
+export const formatNumber = (value: number): string => whole.format(value);
+export const formatChange = (value: number): string => signed.format(value);
+export const ratio = (a: number, b: number): string => (a / Math.max(1, b)).toFixed(2);
+export const percent = (part: number, total: number): string =>
+  total === 0 ? "0%" : `${Math.round((part / total) * 100)}%`;
+
+const TIERS = ["Iron", "Bronze", "Silver", "Gold", "Platinum", "Diamond", "Ascendant", "Immortal"];
+/** Riot's competitive tier ids: 3 is Iron 1, three per tier, 27 is Radiant. */
+export const tierName = (id: number): string => {
+  if (id === 27) return "Radiant";
+  const name = TIERS[Math.floor((id - 3) / 3)];
+  return id < 3 || name === undefined ? "Unranked" : `${name} ${((id - 3) % 3) + 1}`;
+};
+
+export const REGION_NAMES: Record<string, string> = {
+  na: "North America",
+  eu: "Europe",
+  ap: "Asia Pacific",
+  kr: "Korea",
+  br: "Brazil",
+  latam: "Latin America",
+};
+export const PLATFORM_NAMES: Record<Platform, string> = { pc: "PC", console: "Console" };
+
+export const platformOf = (value: string | null): Platform =>
+  (PLATFORMS as ReadonlyArray<string>).includes(value ?? "") ? (value as Platform) : "pc";
+
+const query = (params: Record<string, string>): string => {
+  const text = new URLSearchParams(params).toString();
+  return text === "" ? "" : `?${text}`;
+};
+const platformParam = (platform: Platform): Record<string, string> => (platform === "pc" ? {} : { platform });
+
+export const playerPath = (region: string, name: string, tag: string, platform: Platform = "pc"): string =>
+  `/players/${region}/${encodeURIComponent(name)}/${encodeURIComponent(tag)}${query(platformParam(platform))}`;
+export const matchPath = (region: string, matchId: string): string =>
+  `/matches/${region}/${encodeURIComponent(matchId)}`;
+export const leaderboardPath = (region: string, platform: Platform = "pc", page = 1): string =>
+  `/leaderboard/${region}${query({ ...platformParam(platform), ...(page > 1 ? { page: String(page) } : {}) })}`;

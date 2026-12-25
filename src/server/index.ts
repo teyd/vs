@@ -3,7 +3,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Effect } from "effect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import type { Query } from "../shared/api.ts";
-import { route } from "./routes.ts";
+import { handle } from "./app.ts";
 import { StatsApi } from "./stats-api.ts";
 import { StatsObject } from "./stats-object.ts";
 
@@ -28,7 +28,7 @@ export default class Valstats extends Cloudflare.Worker<Valstats>()(
         const request = yield* HttpServerRequest.HttpServerRequest;
         const visitor = request.headers["cf-connecting-ip"] ?? "local";
         const stats = StatsApi.layer((query: Query) => objects.getByName("global").query(query, visitor));
-        return yield* route(new URL(request.url, "http://valstats")).pipe(Effect.provide(stats));
+        return yield* handle(request.method, new URL(request.url, "http://valstats")).pipe(Effect.provide(stats));
       }),
     };
   }),
