@@ -1,0 +1,5 @@
+{
+  "ignorePatterns": ["env.d.ts", "dist/**", ".alchemy/**"],
+  "categories": { "correctness": "error", "suspicious": "warn" },
+  "options": { "denyWarnings": true }
+}
