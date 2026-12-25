@@ -2,7 +2,7 @@
 
 Production Worker: [vs.teyd.workers.dev](https://vs.teyd.workers.dev).
 
-A bare Valorant stats website: search by Riot ID (`name#tag`), rank and rating history, match scoreboards and leaderboards. Server-rendered with Effect UI in a Cloudflare Worker, no client JavaScript. A Durable Object caches answers from the unofficial [HenrikDev API](https://docs.henrikdev.xyz/) and keeps within its request budget.
+A bare Valorant stats website: search by Riot ID (`name#tag`), rank, act history and matches by mode, match scoreboards and leaderboards. Server-rendered with Effect UI in a Cloudflare Worker, no client JavaScript. A Durable Object caches answers from the unofficial [HenrikDev API](https://docs.henrikdev.xyz/) and keeps within its request budget.
 
 This site isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games.
 
@@ -23,9 +23,9 @@ HENRIK_API_KEY=...
 
 `HENRIK_REQUESTS_PER_MINUTE` (default 30) should match the key's limit. See `.env.schema`.
 
-One player page is four lookups, but HenrikDev also counts the Riot requests it makes to answer them. An uncached page with five recent matches was measured at 11 requests (account, rank and history 2 each, matches 5); a ten-match list alone cost 11. So a 30 per minute key serves only about two uncached players per minute, and cached and stale answers cover the rest. When the budget is spent, a page without a stale copy answers 503 with `Retry-After`; 429 is only the per-visitor limit.
+Player pages request only the selected mode. Competitive joins platform-specific `mmr-history` to up to 20 `stored-matches` by match ID. Rating entries remain visible through gaps in stored data. Other tabs skip rating history. Stored games can span platforms, omit games and lack free-for-all winners; the page flags these limits. Mode links use catalog queue IDs (`hurm` for Team Deathmatch). Act history comes from the rank response. The scoreboard aggregates enemy kills and damage from the single v4 match response.
 
-The cheaper `stored-matches` endpoint isn't used: it can have holes, has no platform filter and lacks the winner of free-for-all matches.
+HenrikDev counts the Riot requests it makes. Estimate about 8 requests for a cold competitive page (account, rank, history and stored games at about 2 each), 6 for another cold mode, and 2 for a new mode with account and rank cached. A v4 list of just five games cost about 5 by itself. When the budget is spent, a page without a stale copy answers 503 with `Retry-After`; 429 is only the per-visitor limit.
 
 There is no console leaderboard, because HenrikDev answers `/leaderboard/{region}/console` with the PC ranking (seen for Europe).
 

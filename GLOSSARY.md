@@ -10,7 +10,9 @@
 
 **RR** (rank rating): points within a tier, gained or lost per competitive match.
 
-**Season**: a ranked period, written like `e11a1` (episode 11, act 1).
+**Act** (season): a ranked period, written like `e11a1` (episode 11, act 1).
+
+**Mode**: a queue such as Competitive or Swiftplay. Match history shows one mode at a time.
 
 **Leaderboard**: the ordered list of the highest-rated players of a region and platform. There is none for console, because the data source only has the PC one.
 
