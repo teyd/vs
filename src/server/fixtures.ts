@@ -1,0 +1,164 @@
+/** SAMPLE DATA: invented players and matches in the HenrikDev response shape. Nobody here is real. */
+import type { Resource } from "./resource.ts";
+
+export const SAMPLE_PLAYERS = [
+  { name: "SampleFox", tag: "DEMO" },
+  { name: "SampleOwl", tag: "DEMO" },
+] as const;
+
+const uuid = (kind: number, n: number) => `00000000-0000-4000-800${kind}-${String(n).padStart(12, "0")}`;
+export const sampleMatchId = (n: number) => uuid(1, n);
+
+const ROSTER = [
+  "SampleFox",
+  "SampleOwl",
+  "SampleBadger",
+  "SampleHeron",
+  "SampleLynx",
+  "SampleMoth",
+  "SampleNewt",
+  "SampleOtter",
+  "SamplePike",
+  "",
+];
+const AGENTS = ["Jett", "Sova", "Omen", "Killjoy", "Sage", "Raze", "Breach", "Viper", "Cypher", "Reyna"];
+const MAPS = ["Ascent", "Bind", "Haven", "Split", "Lotus"];
+const SEASON = { id: uuid(2, 1), short: "e11a1" };
+const TIER = { id: 18, name: "Diamond 1" };
+const day = (n: number) => `2026-12-${String(20 - n).padStart(2, "0")}T18:00:00.000Z`;
+const mapOf = (n: number) => ({ id: uuid(3, n % MAPS.length), name: MAPS[n % MAPS.length] });
+
+const match = (n: number) => {
+  const redWon = n % 2 === 0;
+  const red = redWon ? 13 : 13 - 2 - n;
+  const blue = redWon ? 13 - 2 - n : 13;
+  return {
+    metadata: {
+      match_id: sampleMatchId(n),
+      map: mapOf(n),
+      queue: { id: "competitive", name: "Competitive" },
+      started_at: day(n),
+      game_length_in_ms: 2_100_000 + n * 60_000,
+      is_completed: true,
+      season: SEASON,
+    },
+    players: ROSTER.map((name, i) => ({
+      puuid: uuid(0, i),
+      name,
+      tag: name === "" ? "" : "DEMO",
+      team_id: i % 2 === 0 ? "Red" : "Blue",
+      account_level: 100 + i,
+      agent: { id: uuid(4, i), name: AGENTS[i] },
+      tier: TIER,
+      stats: {
+        score: 5200 - i * 260 + n * 40,
+        kills: 24 - i + (n % 3),
+        deaths: 12 + i,
+        assists: 3 + (i % 5),
+        headshots: 18 - i,
+        bodyshots: 40 + i,
+        legshots: 4,
+        damage: { dealt: 4200 - i * 180, received: 2900 + i * 90 },
+      },
+    })),
+    teams: [
+      { team_id: "Red", won: redWon, rounds: { won: red, lost: blue } },
+      { team_id: "Blue", won: !redWon, rounds: { won: blue, lost: red } },
+    ],
+    rounds: Array.from({ length: red + blue }, (_, id) => ({
+      id,
+      winning_team: (id < red * 2 && id % 2 === 0) || id >= blue * 2 ? "Red" : "Blue",
+      result: id % 4 === 0 ? "Detonate" : "Elimination",
+    })),
+  };
+};
+
+const MATCHES = [0, 1, 2, 3, 4].map(match);
+
+const account = (i: number) => ({
+  puuid: uuid(0, i),
+  region: "eu",
+  name: ROSTER[i],
+  tag: "DEMO",
+  account_level: 100 + i,
+  card: uuid(5, i),
+  title: uuid(6, i),
+});
+
+const mmr = {
+  current: {
+    tier: TIER,
+    rr: 47,
+    last_change: 19,
+    elo: 1547,
+    games_needed_for_rating: 0,
+    leaderboard_placement: null,
+  },
+  peak: { tier: { id: 21, name: "Ascendant 1" }, rr: 12, season: { id: uuid(2, 0), short: "e10a6" } },
+  ranked_state: { is_leaderboard_anonymized: false },
+  seasonal: [{ season: SEASON, end_tier: TIER, end_rr: 47, wins: 31, games: 58 }],
+};
+
+const rankHistory = {
+  history: MATCHES.map((m, n) => ({
+    match_id: m.metadata.match_id,
+    date: day(n),
+    map: mapOf(n),
+    tier: TIER,
+    rr: 47 - n * 4,
+    last_change: n % 2 === 0 ? 19 : -15,
+    elo: 1547 - n * 4,
+    season: SEASON,
+  })),
+};
+
+const leaderboard = (page: number) => {
+  const first = (page - 1) * 100 + 1;
+  return {
+    data: {
+      updated_at: day(0),
+      players: Array.from({ length: page <= 2 ? 100 : 0 }, (_, i) => {
+        const rank = first + i;
+        const anonymized = rank % 9 === 0;
+        return {
+          leaderboard_rank: rank,
+          is_anonymized: anonymized,
+          is_banned: false,
+          puuid: anonymized ? null : uuid(7, rank),
+          name: anonymized ? "" : `SamplePlayer${rank}`,
+          tag: anonymized ? "" : "DEMO",
+          rr: 900 - rank * 2,
+          wins: 210 - Math.floor(rank / 2),
+          tier: 27,
+        };
+      }),
+    },
+    results: { total: 200 },
+  };
+};
+
+const playerIndex = (name: string, tag: string) =>
+  SAMPLE_PLAYERS.findIndex(
+    (p) => p.name.toLowerCase() === name.toLowerCase() && p.tag.toLowerCase() === tag.toLowerCase(),
+  );
+
+/** The sample response body, or undefined for "not found". */
+export const sampleBody = (resource: Resource): unknown => {
+  if (resource.kind === "leaderboard") return leaderboard(resource.page);
+  if (resource.kind === "match") {
+    const found = MATCHES.find((m) => m.metadata.match_id === resource.matchId.toLowerCase());
+    return found && { data: found };
+  }
+  const index = playerIndex(resource.name, resource.tag);
+  if (index < 0) return undefined;
+  switch (resource.kind) {
+    case "account":
+      return { data: account(index) };
+    case "mmr":
+      return { data: mmr };
+    case "history":
+      return { data: rankHistory };
+    case "matches":
+      return { data: MATCHES };
+  }
+};

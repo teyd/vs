@@ -1,5 +1,6 @@
 {
   "ignorePatterns": ["env.d.ts", "dist/**", ".alchemy/**"],
   "categories": { "correctness": "error", "suspicious": "warn" },
+  "rules": { "no-underscore-dangle": ["warn", { "allow": ["_tag"] }] },
   "options": { "denyWarnings": true }
 }
