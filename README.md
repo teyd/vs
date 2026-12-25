@@ -21,6 +21,10 @@ HENRIK_API_KEY=...
 
 `HENRIK_REQUESTS_PER_MINUTE` (default 30) should match the key's limit. See `.env.schema`.
 
+One player page is four lookups, but HenrikDev may count each as several requests (a ten-match list was measured at nine), so a 30 per minute key serves only about two uncached players per minute. Cached and stale answers cover the rest.
+
+`alchemy dev` writes the values it binds, including the key, to `.alchemy/state/` (ignored by git). Don't share that folder.
+
 ## Checks
 
 ```sh
