@@ -1,7 +1,7 @@
 import { type LeaderboardPage, type Platform, PLATFORMS, type Read, REGIONS } from "../../shared/api.ts";
 import { MAX_LEADERBOARD_PAGE } from "../backend.ts";
 import { formatNumber, leaderboardPath, PLATFORM_NAMES, playerPath, REGION_NAMES, tierName } from "./format.ts";
-import { type H, NO_STORE, type Page, CACHE_LIVE } from "./layout.ts";
+import { CACHE_STATIC, type H, NO_STORE, type Page, CACHE_LIVE } from "./layout.ts";
 import { dataNotices, riotName, table, time } from "./parts.ts";
 
 const switcher = <A extends string>(
@@ -25,6 +25,45 @@ const switcher = <A extends string>(
     ),
   );
 
+const switchers = (h: H, region: string, platform: Platform) => [
+  switcher(
+    h,
+    "Region",
+    REGIONS,
+    region as (typeof REGIONS)[number],
+    (r) => REGION_NAMES[r] ?? r,
+    (r) => leaderboardPath(r, platform),
+  ),
+  switcher(
+    h,
+    "Platform",
+    PLATFORMS,
+    platform,
+    (p) => PLATFORM_NAMES[p],
+    (p) => leaderboardPath(region, p),
+  ),
+];
+
+/** HenrikDev answers a console leaderboard request with the PC ranking, so none is shown. */
+export const consoleLeaderboardPage = (region: string): Page => {
+  const name = REGION_NAMES[region] ?? region;
+  return {
+    status: 200,
+    title: `${name} console leaderboard not available`,
+    description: `There is no Valorant console leaderboard for ${name} here.`,
+    cacheControl: CACHE_STATIC,
+    body: (h) => [
+      h.h1(`${name} leaderboard`),
+      ...switchers(h, region, "console"),
+      h.p
+        .class("notice")
+        .children(
+          "There is no console leaderboard here: the data source answers console requests with the PC ranking.",
+        ),
+    ],
+  };
+};
+
 export const leaderboardPage = (region: string, platform: Platform, { data, meta }: Read<LeaderboardPage>): Page => {
   const name = REGION_NAMES[region] ?? region;
   const pages = Math.min(MAX_LEADERBOARD_PAGE, Math.max(1, Math.ceil(data.total / Math.max(1, data.pageSize))));
@@ -35,22 +74,7 @@ export const leaderboardPage = (region: string, platform: Platform, { data, meta
     cacheControl: meta.stale ? NO_STORE : CACHE_LIVE,
     body: (h) => [
       h.h1(`${name} leaderboard`),
-      switcher(
-        h,
-        "Region",
-        REGIONS,
-        region as (typeof REGIONS)[number],
-        (r) => REGION_NAMES[r] ?? r,
-        (r) => leaderboardPath(r, platform),
-      ),
-      switcher(
-        h,
-        "Platform",
-        PLATFORMS,
-        platform,
-        (p) => PLATFORM_NAMES[p],
-        (p) => leaderboardPath(region, p),
-      ),
+      ...switchers(h, region, platform),
       ...dataNotices(h, meta),
       h.p.children([`${formatNumber(data.total)} players. Updated `, time(h, data.updatedAt), "."]),
       data.entries.length === 0

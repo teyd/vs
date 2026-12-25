@@ -348,11 +348,15 @@ describe("pages", () => {
     }),
   );
 
-  it.effect("keeps the platform on console leaderboard links", () =>
+  it.effect("shows no ranking for console and asks the data source for none", () =>
     Effect.gen(function* () {
-      const page = yield* get("/leaderboard/eu?platform=console");
-      assert.include(page.body, 'href="/players/eu/SamplePlayer1/DEMO?platform=console"');
-      assert.include(page.body, 'href="/leaderboard/eu?platform=console&amp;page=2"');
+      const untouched = StatsApi.layer(() => Effect.die("no lookup expected"));
+      const page = yield* get("/leaderboard/eu?platform=console", untouched);
+      assert.strictEqual(page.status, 200);
+      assert.include(page.body, "no console leaderboard");
+      assert.notInclude(page.body, "<table");
+      assert.notInclude(page.body, 'href="/players/');
+      assert.include(page.body, 'href="/leaderboard/eu"');
     }),
   );
 });

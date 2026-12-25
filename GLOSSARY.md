@@ -12,7 +12,7 @@
 
 **Season**: a ranked period, written like `e11a1` (episode 11, act 1).
 
-**Leaderboard**: the ordered list of the highest-rated players of a region and platform.
+**Leaderboard**: the ordered list of the highest-rated players of a region and platform. There is none for console, because the data source only has the PC one.
 
 **Hidden player**: a player who hides their identity in a match or anonymizes their leaderboard entry. Never named or linked.
 

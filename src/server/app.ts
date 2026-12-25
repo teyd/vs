@@ -1,13 +1,13 @@
 /** Maps a request to a page and its response: status, cache and security headers. */
 import { Effect } from "effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import type { StatsError } from "../shared/api.ts";
+import { REGIONS, type StatsError } from "../shared/api.ts";
 import { errorBody } from "./backend.ts";
 import { aboutPage } from "./pages/about.ts";
 import { leaderboardPath, platformOf } from "./pages/format.ts";
 import { homePage, search } from "./pages/home.ts";
 import { NO_STORE, type Page, renderDocument, STYLE } from "./pages/layout.ts";
-import { leaderboardPage } from "./pages/leaderboard.ts";
+import { consoleLeaderboardPage, leaderboardPage } from "./pages/leaderboard.ts";
 import { matchPage } from "./pages/match.ts";
 import { playerPage } from "./pages/player.ts";
 import { crashedPage, errorPage, methodNotAllowedPage, notFoundPage } from "./pages/status.ts";
@@ -71,6 +71,11 @@ const resolve = (url: URL) =>
     if (url.pathname === "/about") return aboutPage();
     if (url.pathname === "/search") return search(url.searchParams);
     if (url.pathname === "/leaderboard") return { location: leaderboardPath("eu") };
+
+    const isRegion = (REGIONS as ReadonlyArray<string>).includes(region);
+    if (kind === "leaderboard" && parts.length === 2 && platform === "console" && isRegion) {
+      return consoleLeaderboardPage(region);
+    }
 
     const api = yield* StatsApi;
     if (kind === "players" && parts.length === 4) {
