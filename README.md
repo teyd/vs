@@ -42,8 +42,8 @@ mise exec -- pnpm test
 
 ## Deploy
 
-1. Log in once with `mise exec -- pnpm exec alchemy login`; no API token is needed then. Add `CLOUDFLARE_ACCOUNT_ID` and `HENRIK_API_KEY` to `.env.local`.
-   Without a login (CI), set `CLOUDFLARE_API_TOKEN` too; it needs to edit Workers Scripts and the Secrets Store, because Alchemy also deploys its own state store Worker.
+1. Connect Cloudflare to your Alchemy profile once (`mise exec -- pnpm exec alchemy profile edit`, OAuth); no API token is needed then. Add `CLOUDFLARE_ACCOUNT_ID` and `HENRIK_API_KEY` to `.env.local`.
+   Without a profile (CI), set `CLOUDFLARE_API_TOKEN` too; it needs to edit Workers Scripts and the Secrets Store, because Alchemy also deploys its own state store Worker.
 2. Preview the changes: `mise exec -- pnpm run plan`
 3. Deploy the `prod` stage: `mise exec -- pnpm run deploy` (with `run`; `pnpm deploy` is a different pnpm command).
 
