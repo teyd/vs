@@ -5,8 +5,6 @@
   "type": "module",
   "scripts": {
     "dev": "alchemy dev",
-    "build": "vite build",
-    "start:local": "node scripts/serve-local.mjs",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
     "lint": "oxlint",
@@ -14,23 +12,22 @@
     "check": "pnpm format:check && pnpm lint && pnpm typecheck",
     "test": "vitest run",
     "plan": "alchemy plan --stage prod",
-    "deploy": "pnpm check && pnpm test && pnpm build && alchemy deploy --stage prod"
+    "deploy": "pnpm check && pnpm test && alchemy deploy --stage prod"
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "2.0.0-beta.88",
-    "@alchemy.run/frontend-frameworks": "2.0.0-beta.88",
     "alchemy": "2.0.0-beta.88",
     "effect": "4.2.2"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261223.1",
+    "@effect/platform-node": "4.2.2",
     "@effect/vitest": "4.2.2",
     "@types/node": "26.6.12",
     "oxfmt": "0.84.0",
     "oxlint": "1.99.0",
     "typescript": "7.1.2",
     "varlock": "1.26.0",
-    "vite": "8.4.6",
     "vitest": "5.1.2"
   },
   "packageManager": "pnpm@12.29.0"
