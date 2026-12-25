@@ -9,7 +9,7 @@ const playerCell = (h: H, region: string, player: MatchPlayer) =>
       ? "Hidden player"
       : h.a
           .attr("href", playerPath(region, player.name, player.tag))
-          .children([riotName(h, player.name), `#${player.tag}`]),
+          .children([riotName(h, player.name), h.span.children(`#${player.tag}`)]),
   );
 
 /** `team` is null in free-for-all modes, where the upstream gives every player a team of their own. */
@@ -21,13 +21,22 @@ const scoreboard = (h: H, region: string, team: Team | null, players: MatchDetai
         ? title
         : [
             `${title}, ${team.roundsWon} rounds `,
-            h.span.class(team.won ? "win" : "loss").children(team.won ? "(won)" : "(did not win)"),
+            team.roundsWon === team.roundsLost
+              ? "(draw)"
+              : h.span.class(team.won ? "win" : "loss").children(team.won ? "(won)" : "(did not win)"),
           ],
     ),
     table(h, {
       label: `${title} scoreboard`,
       columns: [
         ["Player"],
+        ...(rounds
+          ? ([
+              ["ADR", "n"],
+              ["FB", "n"],
+              ["2K+", "n"],
+            ] as const)
+          : []),
         ["Agent"],
         ["Rank"],
         [team === null ? "Score" : "ACS", "n"],
@@ -36,13 +45,6 @@ const scoreboard = (h: H, region: string, team: Team | null, players: MatchDetai
         ["A", "n"],
         ["K/D", "n"],
         ["HS%", "n"],
-        ...(rounds
-          ? ([
-              ["ADR", "n"],
-              ["FB", "n"],
-              ["2K+", "n"],
-            ] as const)
-          : []),
         ["Damage", "n"],
       ],
       rows: players
@@ -50,6 +52,13 @@ const scoreboard = (h: H, region: string, team: Team | null, players: MatchDetai
         .toSorted((a, b) => b.stats.score - a.stats.score)
         .map((player, index) => {
           const s = player.stats;
+          const metrics = rounds
+            ? [
+                formatNumber(s.damageDealt / rounds),
+                String(player.rounds?.firstBloods ?? "—"),
+                String(player.rounds?.multiKills ?? "—"),
+              ]
+            : [];
           const numbers = [
             formatNumber(team === null ? s.score : s.score / Math.max(1, rounds)),
             String(s.kills),
@@ -57,23 +66,20 @@ const scoreboard = (h: H, region: string, team: Team | null, players: MatchDetai
             String(s.assists),
             ratio(s.kills, s.deaths),
             percent(s.headshots, s.headshots + s.bodyshots + s.legshots),
-            ...(rounds
-              ? [
-                  formatNumber(s.damageDealt / rounds),
-                  String(player.rounds?.firstBloods ?? "—"),
-                  String(player.rounds?.multiKills ?? "—"),
-                ]
-              : []),
             formatNumber(s.damageDealt),
           ];
-          return h.tr
-            .key(String(index))
-            .children([
-              playerCell(h, region, player),
-              h.td(player.agent),
-              h.td(player.tier.name),
-              ...numbers.map((value, i) => h.td.key(String(i)).class("n").children(value)),
-            ]);
+          return h.tr.key(String(index)).children([
+            playerCell(h, region, player),
+            ...metrics.map((value, i) =>
+              h.td
+                .key("round" + i)
+                .class("n")
+                .children(value),
+            ),
+            h.td(player.agent),
+            h.td(player.tier.name),
+            ...numbers.map((value, i) => h.td.key(String(i)).class("n").children(value)),
+          ]);
         }),
     }),
   ]);

@@ -35,6 +35,13 @@ a:hover{text-decoration-thickness:2px}
 input,select,button{font:inherit;padding:.25rem .5rem;max-width:100%}
 select{background:Canvas;color:CanvasText}
 .scroll{overflow-x:auto}
+summary{cursor:pointer}
+nav details{margin-bottom:.75rem}
+@media(max-width:40rem){th,td{padding:.25rem}
+main section :is(th,td):first-child{position:sticky;left:0;background:Canvas}
+[aria-label$="scoreboard"] td:first-child{min-width:14ch;max-width:14ch;white-space:normal;overflow-wrap:anywhere}
+[aria-label$="scoreboard"] td a span{display:inline-block}
+[aria-labelledby=acts] table,[aria-labelledby=matches] table{font-size:.875rem}}
 table{border-collapse:collapse;width:100%;white-space:nowrap}
 th,td{padding:.25rem .5rem;text-align:left;border-bottom:1px solid #444}
 .wrap{white-space:normal}
