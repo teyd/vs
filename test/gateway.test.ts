@@ -109,7 +109,7 @@ describe("read API", () => {
         const { data, meta } = yield* api.player(player);
         assert.strictEqual(meta.source, "sample");
         assert.deepStrictEqual(data.unavailable, []);
-        assert.strictEqual(data.matches?.[0]?.player?.name, "SampleOwl");
+        assert.strictEqual(data.matches?.[0]?.agent, "Sova");
         assert.strictEqual((yield* Effect.flip(api.player({ ...player, name: "Nobody" })))._tag, "NotFound");
         assert.strictEqual((yield* Effect.flip(api.player({ ...player, region: "xx" })))._tag, "InvalidRequest");
         for (let i = 0; i < 27; i++) yield* api.leaderboard({ region: "eu", page: 1 });

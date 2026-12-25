@@ -1,6 +1,29 @@
 /** The read API contract between the server and the pages. Plain JSON data; no runtime server code. */
 import { Schema } from "effect";
 
+export const MODES = {
+  competitive: "Competitive",
+  unrated: "Unrated",
+  deathmatch: "Deathmatch",
+  swiftplay: "Swiftplay",
+  spikerush: "Spike Rush",
+  hurm: "Team Deathmatch",
+  premier: "Premier",
+  ggteam: "Escalation",
+  onefa: "Replication",
+  snowball: "Snowball Fight",
+  custom: "Custom",
+  fortcollins: "Retake",
+  dodgeball: "Knockout",
+  valaram: "All Random One Site",
+  aros_replication: "AROS: Replication",
+  abilitydraftarena: "Gauntlet",
+  skirmish2v2: "Skirmish 2v2",
+  skirmishascension1v1: "Ascension 1v1",
+  skirmishascension2v2: "Ascension 2v2",
+  newmap: "Summit",
+} as const;
+export type Mode = keyof typeof MODES;
 export const REGIONS = ["na", "eu", "ap", "kr", "br", "latam"] as const;
 export const PLATFORMS = ["pc", "console"] as const;
 export type Region = (typeof REGIONS)[number];
@@ -142,14 +165,16 @@ export interface MatchDetail extends MatchInfo {
   readonly rounds: ReadonlyArray<{ readonly number: number; readonly winningTeam: string; readonly result: string }>;
 }
 
-export interface MatchSummary extends MatchInfo {
-  /** The looked-up player in this match. */
-  readonly player: MatchPlayer | null;
+export interface MatchSummary
+  extends Pick<MatchInfo, "matchId" | "map" | "startedAt">, Pick<Stats, "kills" | "deaths" | "assists"> {
+  readonly agent: string;
+  readonly score: readonly [number, number] | null;
 }
 
 export type OverviewSection = "rank" | "history" | "matches";
 
 export interface PlayerOverview {
+  readonly mode: Mode;
   readonly account: Account;
   /** null when the section could not be loaded; see `unavailable`. */
   readonly rank: Rank | null;
@@ -179,6 +204,7 @@ export interface LeaderboardPage {
 export type Query =
   | {
       readonly kind: "player";
+      readonly mode?: string;
       readonly region: string;
       readonly name: string;
       readonly tag: string;

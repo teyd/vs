@@ -6,6 +6,8 @@ import {
   isRiotName,
   isRiotTag,
   type MatchSummary,
+  MODES,
+  type Mode,
   type OverviewSection,
   type Outcome,
   type Platform,
@@ -60,15 +62,18 @@ export const makeBackend = Effect.gen(function* () {
     Effect.gen(function* () {
       const region = yield* regionOf(query.region);
       const platform = yield* platformOf(query.platform);
-      const { name, tag } = query;
+      const { name, tag, mode = "competitive" } = query;
+      if (!Object.hasOwn(MODES, mode)) return yield* invalid("unknown mode");
       if (!isRiotName(name) || !isRiotTag(tag)) return yield* invalid("invalid Riot ID");
       const account = yield* read<Account>({ kind: "account", name, tag });
       const player = { region, platform, name, tag };
       const [rank, history, matches] = yield* Effect.all(
         [
           Effect.result(read<Rank>({ kind: "mmr", ...player })),
-          Effect.result(read<ReadonlyArray<RankHistoryEntry>>({ kind: "history", ...player })),
-          Effect.result(read<ReadonlyArray<MatchSummary>>({ kind: "matches", ...player, puuid: account.data.puuid })),
+          mode === "competitive"
+            ? Effect.result(read<ReadonlyArray<RankHistoryEntry>>({ kind: "history", ...player }))
+            : Effect.succeed(null),
+          Effect.result(read<ReadonlyArray<MatchSummary>>({ kind: "matches", ...player, mode: mode as Mode })),
         ],
         { concurrency: "unbounded" },
       );
@@ -85,7 +90,8 @@ export const makeBackend = Effect.gen(function* () {
       const data: PlayerOverview = {
         account: account.data,
         rank: section("rank", rank),
-        history: section("history", history),
+        mode: mode as Mode,
+        history: history && section("history", history),
         matches: section("matches", matches),
         unavailable,
       };

@@ -1,3 +1,4 @@
+import { MODES, type Mode } from "../../shared/api.ts";
 import type {
   MatchSummary,
   OverviewSection,
@@ -7,7 +8,7 @@ import type {
   RankHistoryEntry,
   Read,
 } from "../../shared/api.ts";
-import { formatChange, formatNumber, matchPath, PLATFORM_NAMES, REGION_NAMES } from "./format.ts";
+import { percent, playerPath, formatChange, formatNumber, matchPath, PLATFORM_NAMES, REGION_NAMES } from "./format.ts";
 import { type Child, type H, NO_STORE, type Page, CACHE_LIVE } from "./layout.ts";
 import { dataNotices, riotName, table, time } from "./parts.ts";
 import { sectionMessage } from "./status.ts";
@@ -26,61 +27,122 @@ const rankSection = (h: H, rank: Rank): Child => {
     current.gamesNeededForRating > 0 && h.dd(String(current.gamesNeededForRating)),
     h.dt("Peak"),
     // The upstream sends 0 RR for peaks it has no rating for, so 0 is left out.
-    h.dd(peak ? `${peak.tier.name}, ${peak.rr > 0 ? `${peak.rr} RR, ` : ""}season ${peak.season}` : "None recorded"),
+    h.dd(peak ? `${peak.tier.name}, ${peak.rr > 0 ? `${peak.rr} RR, ` : ""}${actName(peak.season)}` : "None recorded"),
   ]);
 };
 
-const historySection = (h: H, region: string, history: ReadonlyArray<RankHistoryEntry>): Child =>
-  history.length === 0
-    ? h.p("No ranked matches recorded.")
+const actName = (code: string) =>
+  code.replace(/^e(\d+)a(\d+)$/i, "Episode $1, Act $2").replace(/^v(\d+)a(\d+)$/i, "V$1, Act $2");
+
+const order = new Intl.Collator("en", { numeric: true });
+const acts = (h: H, rank: Rank) =>
+  rank.seasons.length === 0
+    ? h.p("No acts recorded.")
     : table(h, {
-        label: "Rating history",
-        columns: [["Date"], ["Map"], ["Rank"], ["RR", "n"], ["Change", "n"]],
-        rows: history.map((entry) =>
-          h.tr
-            .key(entry.matchId)
-            .children([
-              h.td.children(h.a.attr("href", matchPath(region, entry.matchId)).children(time(h, entry.date))),
-              h.td(entry.map),
-              h.td(entry.tier.name),
-              h.td.class("n").children(String(entry.rr)),
-              h.td.class("n").children(change(h, entry.rrChange)),
-            ]),
-        ),
+        label: "Act history",
+        columns: [["Act"], ["Rank"], ["Wins", "n"], ["Games", "n"], ["Win %", "n"]],
+        rows: rank.seasons
+          .toSorted((a, b) => order.compare(b.season, a.season))
+          .map((s) =>
+            h.tr
+              .key(s.season)
+              .children([
+                h.td(actName(s.season).replace("Episode ", "E").replace(", Act ", " Act ")),
+                h.td(s.tier.id < 3 ? "Unranked" : s.tier.name),
+                h.td.class("n").children(String(s.wins)),
+                h.td.class("n").children(String(s.games)),
+                h.td.class("n").children(s.games ? percent(s.wins, s.games) : "—"),
+              ]),
+          ),
       });
 
-const result = (h: H, match: MatchSummary) => {
-  const own = match.teams.find((team) => team.teamId === match.player?.teamId);
-  if (own === undefined) return h.td("Unknown");
-  // In free-for-all modes every player is a team and its "rounds" are not a match score.
-  const sides = match.teams.length === 2;
-  const word = own.won ? "Won" : sides && own.roundsWon === own.roundsLost ? "Draw" : "Lost";
-  return h.td
-    .class(word === "Won" ? "win" : word === "Lost" ? "loss" : "")
-    .children(sides ? `${word} ${own.roundsWon}:${own.roundsLost}` : word);
+const result = (h: H, match?: MatchSummary) => {
+  if (!match?.score) return h.td("—");
+  const [own, other] = match.score;
+  const word = own > other ? "Won" : own < other ? "Lost" : "Draw";
+  return h.td.class(own > other ? "win" : own < other ? "loss" : "").children(`${word} ${own}:${other}`);
 };
 
-const matchesSection = (h: H, region: string, matches: ReadonlyArray<MatchSummary>): Child =>
-  matches.length === 0
-    ? h.p("No recent matches.")
-    : table(h, {
-        label: "Recent matches",
-        columns: [["Match"], ["Result"], ["Agent"], ["K / D / A", "n"], ["Mode"], ["Date"]],
-        rows: matches.map((match) => {
-          const stats = match.player?.stats;
-          return h.tr
-            .key(match.matchId)
-            .children([
-              h.td.children(h.a.attr("href", matchPath(region, match.matchId)).children(match.map)),
-              result(h, match),
-              h.td(match.player?.agent ?? "Unknown"),
-              h.td.class("n").children(stats ? `${stats.kills} / ${stats.deaths} / ${stats.assists}` : "Unknown"),
-              h.td(match.queue),
-              h.td.children(time(h, match.startedAt)),
-            ]);
+const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOverview): Child => {
+  const { mode, account, history, matches } = data;
+  const ranked = mode === "competitive";
+  const ffa = mode === "deathmatch";
+  const lookup = new Map(matches?.map((m) => [m.matchId, m]));
+  const rows: Array<{ rating?: RankHistoryEntry; match: MatchSummary | undefined }> =
+    ranked && history !== null
+      ? history.map((rating) => ({ rating, match: lookup.get(rating.matchId) }))
+      : (matches ?? []).map((match) => ({ match }));
+  const modes = Object.keys(MODES) as Mode[];
+  const links = (list: Mode[]) =>
+    h.ul.children(
+      list.map((id) =>
+        h.li.key(id).children(
+          h.a
+            .attr("href", playerPath(region, account.name, account.tag, platform, id))
+            .attr("aria-current", mode === id ? "page" : "false")
+            .children(MODES[id]),
+        ),
+      ),
+    );
+  const more = modes.slice(7);
+  const details = more.includes(mode) ? h.details.attr("open", "") : h.details;
+  const gaps = rows.some((row) => !row.match);
+  return h.section.attr("aria-labelledby", "matches").children([
+    h.h2.attr("id", "matches").children("Match history"),
+    h.nav
+      .attr("aria-label", "Match mode")
+      .children([links(modes.slice(0, 7)), details.children([h.summary("More modes"), links(more)])]),
+    ...data.unavailable
+      .filter((e) => e.section !== "rank")
+      .map((e) =>
+        h.p
+          .key(e.section)
+          .class("notice")
+          .children(`${e.section === "history" ? "Rating" : "Match stats"}: ${sectionMessage(e.error)}`),
+      ),
+    (!ranked || history === null) &&
+      h.p(`Stored matches may have gaps and include both platforms.${ffa ? " Results unavailable." : ""}`),
+    gaps && h.p("— Missing match stats. Open the map link for the scoreboard."),
+    rows.length === 0
+      ? history?.length === 0 && ranked
+        ? h.p("No ranked matches recorded.")
+        : matches === null
+          ? false
+          : h.p("No stored matches for this mode.")
+      : table(h, {
+          label: `${MODES[mode]} matches`,
+          columns: [
+            ["Map"],
+            ...(ffa ? [] : ([["Result"]] as const)),
+            ...(ranked
+              ? ([
+                  ["Change", "n"],
+                  ["RR", "n"],
+                ] as const)
+              : []),
+            ["Agent"],
+            ["K/D/A", "n"],
+            ...(ranked ? ([["Rank"]] as const) : []),
+            ["Date"],
+          ],
+          rows: rows.map(({ match, rating }) => {
+            const id = rating?.matchId ?? match!.matchId;
+            return h.tr
+              .key(id)
+              .children([
+                h.td.children(h.a.attr("href", matchPath(region, id)).children(rating?.map ?? match!.map)),
+                !ffa && result(h, match),
+                ranked && h.td.class("n").children(rating ? change(h, rating.rrChange) : "—"),
+                ranked && h.td.class("n").children(String(rating?.rr ?? "—")),
+                h.td(match?.agent || "—"),
+                h.td.class("n").children(match ? `${match.kills}/${match.deaths}/${match.assists}` : "—"),
+                ranked && h.td(rating?.tier.name ?? "—"),
+                h.td.children(time(h, rating?.date ?? match!.startedAt)),
+              ]);
+          }),
         }),
-      });
-
+  ]);
+};
 export const playerPage = (region: string, platform: Platform, { data, meta }: Read<PlayerOverview>): Page => {
   const { account } = data;
   const riotId = `${account.name}#${account.tag}`;
@@ -97,16 +159,19 @@ export const playerPage = (region: string, platform: Platform, { data, meta }: R
   };
   return {
     status: 200,
-    title: `${riotId} – player stats`,
-    description: `Rank, rating history and recent matches of ${riotId}.`,
+    title: `${riotId} – ${MODES[data.mode]} stats`,
+    description: `Rank, act history and ${MODES[data.mode]} matches of ${riotId}.`,
     cacheControl: meta.stale || data.unavailable.length > 0 ? NO_STORE : CACHE_LIVE,
     body: (h) => [
       h.h1.children([riotName(h, account.name), h.span.attr("translate", "no").children(`#${account.tag}`)]),
       h.p(`Level ${account.level}, ${REGION_NAMES[region] ?? region}, ${PLATFORM_NAMES[platform]}`),
       ...dataNotices(h, meta),
       section(h, "rank", "Rank", data.rank, (rank) => rankSection(h, rank)),
-      section(h, "history", "Rating history", data.history, (history) => historySection(h, region, history)),
-      section(h, "matches", "Recent matches", data.matches, (matches) => matchesSection(h, region, matches)),
+      matchesSection(h, region, platform, data),
+      data.rank !== null &&
+        h.section
+          .attr("aria-labelledby", "acts")
+          .children([h.h2.attr("id", "acts").children("Act history"), acts(h, data.rank)]),
     ],
   };
 };

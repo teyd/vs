@@ -38,6 +38,7 @@ export class StatsApi extends Context.Service<
       readonly region: string;
       readonly name: string;
       readonly tag: string;
+      readonly mode?: string;
       readonly platform?: string;
     }) => Effect.Effect<Read<PlayerOverview>, StatsError>;
     readonly match: (request: {

@@ -1,4 +1,4 @@
-import type { Platform, Region } from "../shared/api.ts";
+import type { Mode, Platform, Region } from "../shared/api.ts";
 
 /** One cacheable upstream call. */
 export type Resource =
@@ -9,15 +9,13 @@ export type Resource =
       readonly platform: Platform;
       readonly name: string;
       readonly tag: string;
-      /** Finds the player inside a match list, where the Riot ID may be an older one. Not part of the request. */
-      readonly puuid?: string;
+      readonly mode?: Mode;
     }
   | { readonly kind: "match"; readonly region: Region; readonly matchId: string }
   | { readonly kind: "leaderboard"; readonly region: Region; readonly platform: Platform; readonly page: number };
 
 export const LEADERBOARD_PAGE_SIZE = 100;
-/** HenrikDev counts its own Riot requests, about one per match listed, so the list is kept short. */
-export const MATCH_LIST_SIZE = 5;
+export const MATCH_LIST_SIZE = 20;
 
 const part = (value: string) => encodeURIComponent(value);
 /** Riot IDs are case-insensitive. */
@@ -26,6 +24,8 @@ const riotId = (resource: { readonly name: string; readonly tag: string }) =>
 
 export const cacheKey = (resource: Resource): string => {
   switch (resource.kind) {
+    case "matches":
+      return `stored/${resource.region}/${resource.mode ?? "competitive"}/${riotId(resource)}`;
     case "account":
       return `account/${riotId(resource)}`;
     case "match":
@@ -49,7 +49,7 @@ export const upstreamPath = (resource: Resource): string => {
     case "history":
       return `/v2/mmr-history/${resource.region}/${resource.platform}/${player(resource)}`;
     case "matches":
-      return `/v4/matches/${resource.region}/${resource.platform}/${player(resource)}?size=${MATCH_LIST_SIZE}`;
+      return `/v1/stored-matches/${resource.region}/${player(resource)}?mode=${resource.mode ?? "competitive"}&size=${MATCH_LIST_SIZE}`;
     case "match":
       return `/v4/match/${resource.region}/${part(resource.matchId)}`;
     case "leaderboard":

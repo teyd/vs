@@ -14,7 +14,7 @@ const CACHED = [
   ["Account (name, tag, level, player ID)", lifetime.account],
   ["Rank", lifetime.mmr],
   ["Rating history", lifetime.history],
-  ["Recent matches", lifetime.matches],
+  ["Stored matches per mode", lifetime.matches],
   ["Single match", lifetime.match],
   ["Leaderboard page", lifetime.leaderboard],
 ] as const;

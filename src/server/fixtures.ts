@@ -1,3 +1,4 @@
+import { MODES, type Mode } from "../shared/api.ts";
 /** SAMPLE DATA: invented players and matches in the HenrikDev response shape. Nobody here is real. */
 import type { Resource } from "./resource.ts";
 
@@ -83,6 +84,27 @@ const match = (n: number) => {
 
 const MATCHES = [0, 1, 2, 3, 4].map(match);
 
+const modes = Object.keys(MODES) as Mode[];
+const games = (mode: Mode) =>
+  mode === "competitive"
+    ? MATCHES
+    : MATCHES.map((game, i) => {
+        const ffa = mode === "deathmatch";
+        return {
+          ...game,
+          metadata: {
+            ...game.metadata,
+            match_id: sampleMatchId(modes.indexOf(mode) * 10 + i),
+            queue: { id: mode, name: MODES[mode] },
+          },
+          players: ffa ? game.players.map((p) => ({ ...p, team_id: p.puuid })) : game.players,
+          teams: ffa
+            ? game.players.map((p, j) => ({ team_id: p.puuid, won: j === 0, rounds: { won: 0, lost: 0 } }))
+            : game.teams,
+          rounds: ffa ? [] : game.rounds,
+          kills: ffa ? [] : game.kills,
+        };
+      });
 const account = (i: number) => ({
   puuid: uuid(0, i),
   region: "eu",
@@ -104,7 +126,10 @@ const mmr = {
   },
   peak: { tier: { id: 21, name: "Ascendant 1" }, rr: 12, season: { id: uuid(2, 0), short: "e10a6" } },
   ranked_state: { is_leaderboard_anonymized: false },
-  seasonal: [{ season: SEASON, end_tier: TIER, end_rr: 47, wins: 31, games: 58 }],
+  seasonal: [
+    { season: SEASON, end_tier: TIER, end_rr: 47, wins: 31, games: 58 },
+    { season: { short: "e10a6" }, end_tier: { id: 0, name: "Unranked" }, end_rr: 0, wins: 0, games: 0 },
+  ],
 };
 
 const rankHistory = {
@@ -154,7 +179,8 @@ const playerIndex = (name: string, tag: string) =>
 export const sampleBody = (resource: Resource): unknown => {
   if (resource.kind === "leaderboard") return leaderboard(resource.page);
   if (resource.kind === "match") {
-    const found = MATCHES.find((m) => m.metadata.match_id === resource.matchId.toLowerCase());
+    const mode = modes[Math.floor(Number(resource.matchId.slice(-12)) / 10)];
+    const found = mode && games(mode).find((m) => m.metadata.match_id === resource.matchId.toLowerCase());
     return found && { data: found };
   }
   const index = playerIndex(resource.name, resource.tag);
@@ -167,6 +193,15 @@ export const sampleBody = (resource: Resource): unknown => {
     case "history":
       return { data: rankHistory };
     case "matches":
-      return { data: MATCHES };
+      return {
+        data: games(resource.mode ?? "competitive").map(({ metadata, players, teams }) => {
+          const player = players[index]!;
+          return {
+            meta: { id: metadata.match_id, map: metadata.map, started_at: metadata.started_at },
+            stats: { ...player.stats, team: player.team_id, character: player.agent },
+            teams: { red: teams[0]!.rounds.won, blue: teams[1]!.rounds.won },
+          };
+        }),
+      };
   }
 };

@@ -49,10 +49,43 @@ const stats = {
 };
 
 describe("pages", () => {
+  it.effect("keeps every rating row and joins stored stats by match ID across gaps", () =>
+    Effect.gen(function* () {
+      const account = { name: "SampleFox", tag: "DEMO" };
+      const history = ["Ascent", "Bind"].map((map, i) => ({
+        map,
+        matchId: sampleMatchId(i),
+        tier: { id: 27, name: "Radiant" },
+        rr: 100 - i,
+        rrChange: 1,
+        date: "2026-12-01",
+      }));
+      const page = yield* get(
+        "/players/eu/SampleFox/DEMO",
+        answering({
+          account,
+          mode: "competitive",
+          rank: null,
+          unavailable: [],
+          history,
+          matches: [{ matchId: sampleMatchId(1), agent: "Sova", kills: 15, deaths: 12, assists: 3, score: [13, 7] }],
+        }),
+      );
+      const rows = page.body.split("</tr>").filter((row) => row.includes('href="/matches/'));
+      assert.lengthOf(rows, 2);
+      assert.include(rows[0]!, sampleMatchId(0));
+      assert.include(rows[0]!, ">Radiant<");
+      assert.include(rows[0]!, ">100<");
+      assert.include(rows[0]!, ">—<");
+      assert.notInclude(rows[0]!, "Sova");
+      assert.include(rows[1]!, sampleMatchId(1));
+      assert.include(rows[1]!, ">Sova<");
+    }),
+  );
   it.effect.each([
     ["/", "Search player"],
     ["/about", "endorsed by Riot Games"],
-    ["/players/eu/SampleFox/DEMO", "Rating history"],
+    ["/players/eu/SampleFox/DEMO", "Match history"],
     [`/matches/eu/${sampleMatchId(0)}`, "Hidden player"],
     ["/leaderboard/eu?page=2", "Page 2 of 2"],
   ])("renders %s", ([path, text]) =>
@@ -213,6 +246,7 @@ describe("pages", () => {
         "/players/eu/x/T",
         answering({
           account,
+          mode: "competitive",
           rank: null,
           history: [],
           matches: null,
@@ -315,48 +349,34 @@ describe("pages", () => {
     }),
   );
 
-  it.effect("shows no score for a free-for-all result in the match list", () =>
+  it.effect("keeps the platform and separates mode ETags, content and invalid requests", () =>
     Effect.gen(function* () {
-      const self = { puuid: "a", name: "A", tag: "B", teamId: "a", agent: "Jett", tier: { id: 0, name: "Unrated" } };
-      const page = yield* get(
-        "/players/eu/A/B",
-        answering({
-          account: { puuid: "a", region: "eu", name: "A", tag: "B", level: 1, cardId: "", titleId: "" },
-          rank: {
-            current: {
-              tier: { id: 27, name: "Radiant" },
-              rr: 500,
-              lastChange: 0,
-              elo: 0,
-              leaderboardRank: null,
-              gamesNeededForRating: 0,
-            },
-            peak: { tier: { id: 27, name: "Radiant" }, rr: 0, season: "e1a1" },
-            seasons: [],
-          },
-          history: null,
-          unavailable: [],
-          matches: [
-            {
-              matchId: sampleMatchId(0),
-              map: "Bind",
-              queue: "Deathmatch",
-              startedAt: "",
-              lengthMs: 0,
-              completed: true,
-              season: "",
-              teams: ["a", "b", "c"].map((teamId) => ({ teamId, won: false, roundsWon: 6, roundsLost: 0 })),
-              player: { ...self, level: 1, stats },
-            },
-          ],
-        }),
-      );
-      assert.include(page.body, ">Lost<");
-      assert.notInclude(page.body, "6:0");
-      assert.include(page.body, "Radiant, season e1a1");
+      const path = "/players/eu/SampleFox/DEMO?platform=console";
+      const ranked = yield* get(path);
+      assert.include(ranked.body, "Act history");
+      assert.include(ranked.body, "E10 Act 6");
+      assert.include(ranked.body, "Unranked");
+      assert.include(ranked.body, "platform=console&amp;mode=unrated");
+      assert.include(ranked.body, ">Change<");
+      assert.notInclude(ranked.body, "Recent matches");
+      const url = path + "&mode=unrated";
+      const page = yield* get(url, sample, "GET", ranked.headers.get("etag")!);
+      assert.strictEqual(page.status, 200);
+      assert.include(page.body, 'aria-current="page">Unrated');
+      assert.notInclude(page.body, ">Change<");
+      assert.notInclude(page.body, ">RR<");
+      assert.strictEqual((yield* get(url, sample, "GET", page.headers.get("etag")!)).status, 304);
+      assert.strictEqual((yield* get(path + "&mode=constructor")).status, 400);
     }),
   );
-
+  it.effect("omits scores and outcomes for stored deathmatches", () =>
+    Effect.gen(function* () {
+      const page = yield* get("/players/eu/SampleFox/DEMO?mode=deathmatch");
+      assert.include(page.body, "Results unavailable.");
+      assert.notInclude(page.body, ">Result<");
+      assert.include(page.body, ">Jett<");
+    }),
+  );
   it.effect("shows no ranking for console and asks the data source for none", () =>
     Effect.gen(function* () {
       const untouched = StatsApi.layer(() => Effect.die("no lookup expected"));

@@ -101,7 +101,15 @@ const Match = Schema.Struct({
   rounds: Schema.Array(Schema.Struct({ id: N, winning_team: S, result: S })),
 });
 
-const MatchListBody = Schema.Struct({ data: Schema.Array(Match) });
+const MatchListBody = Schema.Struct({
+  data: Schema.Array(
+    Schema.Struct({
+      meta: Schema.Struct({ id: S, map: Named, started_at: S }),
+      stats: Schema.Struct({ team: S, character: Named, kills: N, deaths: N, assists: N }),
+      teams: Schema.Struct({ red: N, blue: N }),
+    }),
+  ),
+});
 const Actor = Schema.Struct({ puuid: S, team: S });
 const Kill = Schema.Struct({ killer: Actor, victim: Actor, round: N, time_in_round_in_ms: N });
 
@@ -248,19 +256,23 @@ const detail = ({ data }: typeof MatchBody.Type): MatchDetail => {
   };
 };
 
-const summaries = (
-  { data }: typeof MatchListBody.Type,
-  { name, tag, puuid }: { readonly name: string; readonly tag: string; readonly puuid?: string },
-): Array<MatchSummary> =>
-  data.map((match) => {
-    const self =
-      match.players.find((p) => p.puuid === puuid) ??
-      match.players.find(
-        (p) => p.name.toLowerCase() === name.toLowerCase() && p.tag.toLowerCase() === tag.toLowerCase(),
-      );
-    return { ...info(match), player: self ? matchPlayer(self) : null };
+const summaries = ({ data }: typeof MatchListBody.Type): Array<MatchSummary> =>
+  data.map(({ meta, stats, teams }) => {
+    const team = stats.team.toLowerCase();
+    const sides = team === "red" || team === "blue";
+    const own = team === "red" ? teams.red : teams.blue;
+    const other = team === "red" ? teams.blue : teams.red;
+    return {
+      matchId: meta.id,
+      map: meta.map.name,
+      startedAt: meta.started_at,
+      agent: stats.character.name,
+      kills: stats.kills,
+      deaths: stats.deaths,
+      assists: stats.assists,
+      score: sides && own + other > 0 ? [own, other] : null,
+    };
   });
-
 const leaderboard = ({ data, results }: typeof LeaderboardBody.Type, page: number): LeaderboardPage => ({
   page,
   pageSize: LEADERBOARD_PAGE_SIZE,
@@ -300,7 +312,7 @@ export const decodeResource = (resource: Resource, body: unknown): Result.Result
     case "history":
       return using(HistoryBody, history)(body);
     case "matches":
-      return using(MatchListBody, (decoded) => summaries(decoded, resource))(body);
+      return using(MatchListBody, summaries)(body);
     case "match":
       return using(MatchBody, detail)(body);
     case "leaderboard":

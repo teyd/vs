@@ -79,7 +79,13 @@ const resolve = (url: URL) =>
 
     const api = yield* StatsApi;
     if (kind === "players" && parts.length === 4) {
-      const read = yield* api.player({ region, name: first, tag: second, platform });
+      const read = yield* api.player({
+        region,
+        name: first,
+        tag: second,
+        platform,
+        mode: url.searchParams.get("mode") ?? "competitive",
+      });
       return playerPage(region, platformOf(platform), read);
     }
     if (kind === "matches" && parts.length === 3) {

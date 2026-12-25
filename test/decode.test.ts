@@ -9,6 +9,25 @@ const player = { region: "eu", platform: "pc", name: "SampleFox", tag: "DEMO" } 
 const decode = <A>(resource: Resource) => Result.getOrThrow(decodeResource(resource, sampleBody(resource))) as A;
 
 describe("decode", () => {
+  it("uses the updated tier for RR history and the match tier for the scoreboard", () => {
+    const history = { kind: "history", ...player } as const;
+    const match = { kind: "match", region: "eu", matchId: sampleMatchId(0) } as const;
+    const before = { id: 24, name: "Immortal 1" };
+    const after = { id: 27, name: "Radiant" };
+    const rating = structuredClone(sampleBody(history)) as {
+      data: { history: Array<{ tier: typeof after; tier_before_update: typeof before }> };
+    };
+    const game = structuredClone(sampleBody(match)) as { data: { players: Array<{ tier: typeof before }> } };
+    rating.data.history[0]!.tier_before_update = before;
+    rating.data.history[0]!.tier = after;
+    game.data.players[0]!.tier = before;
+    expect(Result.getOrThrow(decodeResource(history, rating))).toMatchObject(
+      expect.arrayContaining([expect.objectContaining({ matchId: match.matchId, tier: after })]),
+    );
+    expect(Result.getOrThrow(decodeResource(match, game))).toMatchObject({
+      players: expect.arrayContaining([expect.objectContaining({ name: "SampleFox", tier: before })]),
+    });
+  });
   it("decodes every sample resource", () => {
     for (const resource of [
       { kind: "account", name: "samplefox", tag: "demo" },
@@ -50,22 +69,11 @@ describe("decode", () => {
     expect(message).not.toContain("12345");
   });
 
-  it("finds the player in a match list by puuid after a rename", () => {
-    const resource = { kind: "matches", ...player, name: "NewName" } as const;
-    const self = (puuid?: string) =>
-      Result.getOrThrow(
-        decodeResource({ ...resource, ...(puuid ? { puuid } : {}) }, sampleBody({ kind: "matches", ...player })),
-      ) as Array<{
-        player: { puuid: string } | null;
-      }>;
-    const known = sampleBody({ kind: "matches", ...player }) as {
-      data: Array<{ players: Array<{ puuid: string; name: string }> }>;
-    };
-    const puuid = known.data[0]?.players.find((p) => p.name === "SampleFox")?.puuid ?? "";
-    expect(self()[0]?.player).toBeNull();
-    expect(self(puuid)[0]?.player?.puuid).toBe(puuid);
+  it("requests only the selected queue and orients scores to the player", () => {
+    const r = { kind: "matches", ...player, name: "SampleOwl", mode: "hurm" } as const;
+    expect(upstreamPath(r)).toBe("/v1/stored-matches/eu/SampleOwl/DEMO?mode=hurm&size=20");
+    expect(decode<unknown[]>(r)[0]).toMatchObject({ score: [11, 13], agent: "Sova" });
   });
-
   it("rejects dot segments as names", () => {
     expect([".", "..", "a/b", "..."].map(isRiotName)).toEqual([false, false, false, true]);
   });
