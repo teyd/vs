@@ -1,0 +1,438 @@
+{
+  "data": [
+    {
+      "uuid": "0df5adb9-4dcb-6899-1306-3e9860661dd3",
+      "parentUuid": null,
+      "displayName": "Closed Beta",
+      "type": null,
+      "endTime": "2020-05-29T06:59:00Z"
+    },
+    {
+      "uuid": "3f61c772-4560-cd3f-5d3f-a7ab5abda6b3",
+      "parentUuid": "fcf2c8f4-4324-e50b-2e23-718e4a3ab046",
+      "displayName": "ACT I",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2020-08-04T00:00:00Z"
+    },
+    {
+      "uuid": "0530b9c4-4980-f2ee-df5d-09864cd00542",
+      "parentUuid": "fcf2c8f4-4324-e50b-2e23-718e4a3ab046",
+      "displayName": "ACT II",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2020-10-13T00:00:00Z"
+    },
+    {
+      "uuid": "46ea6166-4573-1128-9cea-60a15640059b",
+      "parentUuid": "fcf2c8f4-4324-e50b-2e23-718e4a3ab046",
+      "displayName": "ACT III",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2021-01-12T00:00:00Z"
+    },
+    {
+      "uuid": "fcf2c8f4-4324-e50b-2e23-718e4a3ab046",
+      "parentUuid": null,
+      "displayName": "EPISODE 1",
+      "type": null,
+      "endTime": "2021-01-12T00:00:00Z"
+    },
+    {
+      "uuid": "97b6e739-44cc-ffa7-49ad-398ba502ceb0",
+      "parentUuid": "71c81c67-4fae-ceb1-844c-aab2bb8710fa",
+      "displayName": "ACT I",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2021-03-02T00:00:00Z"
+    },
+    {
+      "uuid": "ab57ef51-4e59-da91-cc8d-51a5a2b9b8ff",
+      "parentUuid": "71c81c67-4fae-ceb1-844c-aab2bb8710fa",
+      "displayName": "ACT II",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2021-04-27T00:00:00Z"
+    },
+    {
+      "uuid": "52e9749a-429b-7060-99fe-4595426a0cf7",
+      "parentUuid": "71c81c67-4fae-ceb1-844c-aab2bb8710fa",
+      "displayName": "ACT III",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2021-06-22T00:00:00Z"
+    },
+    {
+      "uuid": "71c81c67-4fae-ceb1-844c-aab2bb8710fa",
+      "parentUuid": null,
+      "displayName": "EPISODE 2",
+      "type": null,
+      "endTime": "2021-06-22T00:00:00Z"
+    },
+    {
+      "uuid": "2a27e5d2-4d30-c9e2-b15a-93b8909a442c",
+      "parentUuid": "97b39124-46ce-8b55-8fd1-7cbf7ffe173f",
+      "displayName": "ACT I",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2021-09-08T00:00:00Z"
+    },
+    {
+      "uuid": "4cb622e1-4244-6da3-7276-8daaf1c01be2",
+      "parentUuid": "97b39124-46ce-8b55-8fd1-7cbf7ffe173f",
+      "displayName": "ACT II",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2021-11-02T00:00:00Z"
+    },
+    {
+      "uuid": "a16955a5-4ad0-f761-5e9e-389df1c892fb",
+      "parentUuid": "97b39124-46ce-8b55-8fd1-7cbf7ffe173f",
+      "displayName": "ACT III",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2022-01-11T00:00:00Z"
+    },
+    {
+      "uuid": "97b39124-46ce-8b55-8fd1-7cbf7ffe173f",
+      "parentUuid": null,
+      "displayName": "EPISODE 3",
+      "type": null,
+      "endTime": "2022-01-11T00:00:00Z"
+    },
+    {
+      "uuid": "573f53ac-41a5-3a7d-d9ce-d6a6298e5704",
+      "parentUuid": "808202d6-4f2b-a8ff-1feb-b3a0590ad79f",
+      "displayName": "ACT I",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2022-03-01T00:00:00Z"
+    },
+    {
+      "uuid": "d929bc38-4ab6-7da4-94f0-ee84f8ac141e",
+      "parentUuid": "808202d6-4f2b-a8ff-1feb-b3a0590ad79f",
+      "displayName": "ACT II",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2022-04-26T00:00:00Z"
+    },
+    {
+      "uuid": "3e47230a-463c-a301-eb7d-67bb60357d4f",
+      "parentUuid": "808202d6-4f2b-a8ff-1feb-b3a0590ad79f",
+      "displayName": "ACT III",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2022-06-21T00:00:00Z"
+    },
+    {
+      "uuid": "808202d6-4f2b-a8ff-1feb-b3a0590ad79f",
+      "parentUuid": null,
+      "displayName": "EPISODE 4",
+      "type": null,
+      "endTime": "2022-06-21T00:00:00Z"
+    },
+    {
+      "uuid": "67e373c7-48f7-b422-641b-079ace30b427",
+      "parentUuid": "79f9d00f-433a-85d6-dfc3-60aef115e699",
+      "displayName": "ACT I",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2022-08-23T00:00:00Z"
+    },
+    {
+      "uuid": "7a85de9a-4032-61a9-61d8-f4aa2b4a84b6",
+      "parentUuid": "79f9d00f-433a-85d6-dfc3-60aef115e699",
+      "displayName": "ACT II",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2022-10-18T00:00:00Z"
+    },
+    {
+      "uuid": "aca29595-40e4-01f5-3f35-b1b3d304c96e",
+      "parentUuid": "79f9d00f-433a-85d6-dfc3-60aef115e699",
+      "displayName": "ACT III",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2023-01-10T00:00:00Z"
+    },
+    {
+      "uuid": "79f9d00f-433a-85d6-dfc3-60aef115e699",
+      "parentUuid": null,
+      "displayName": "EPISODE 5",
+      "type": null,
+      "endTime": "2023-01-10T00:00:00Z"
+    },
+    {
+      "uuid": "9c91a445-4f78-1baa-a3ea-8f8aadf4914d",
+      "parentUuid": "3ec8084a-4e45-4d22-d801-f8a63e5a208b",
+      "displayName": "ACT I",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2023-03-07T00:00:00Z"
+    },
+    {
+      "uuid": "34093c29-4306-43de-452f-3f944bde22be",
+      "parentUuid": "3ec8084a-4e45-4d22-d801-f8a63e5a208b",
+      "displayName": "ACT II",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2023-04-25T00:00:00Z"
+    },
+    {
+      "uuid": "2de5423b-4aad-02ad-8d9b-c0a931958861",
+      "parentUuid": "3ec8084a-4e45-4d22-d801-f8a63e5a208b",
+      "displayName": "ACT III",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2023-06-27T00:00:00Z"
+    },
+    {
+      "uuid": "3ec8084a-4e45-4d22-d801-f8a63e5a208b",
+      "parentUuid": null,
+      "displayName": "EPISODE 6",
+      "type": null,
+      "endTime": "2023-06-27T00:00:00Z"
+    },
+    {
+      "uuid": "0981a882-4e7d-371a-70c4-c3b4f46c504a",
+      "parentUuid": "1a2fc1de-4f58-4a89-49d0-f28b720ff76f",
+      "displayName": "ACT I",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2023-08-29T00:00:00Z"
+    },
+    {
+      "uuid": "03dfd004-45d4-ebfd-ab0a-948ce780dac4",
+      "parentUuid": "1a2fc1de-4f58-4a89-49d0-f28b720ff76f",
+      "displayName": "ACT II",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2023-10-31T00:00:00Z"
+    },
+    {
+      "uuid": "4401f9fd-4170-2e4c-4bc3-f3b4d7d150d1",
+      "parentUuid": "1a2fc1de-4f58-4a89-49d0-f28b720ff76f",
+      "displayName": "ACT III",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2024-01-09T00:00:00Z"
+    },
+    {
+      "uuid": "1a2fc1de-4f58-4a89-49d0-f28b720ff76f",
+      "parentUuid": null,
+      "displayName": "EPISODE 7",
+      "type": null,
+      "endTime": "2024-01-09T00:00:00Z"
+    },
+    {
+      "uuid": "ec876e6c-43e8-fa63-ffc1-2e8d4db25525",
+      "parentUuid": "843cc465-4f0a-7466-ccda-19a427f8e478",
+      "displayName": "ACT I",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2024-03-05T00:00:00Z"
+    },
+    {
+      "uuid": "22d10d66-4d2a-a340-6c54-408c7bd53807",
+      "parentUuid": "843cc465-4f0a-7466-ccda-19a427f8e478",
+      "displayName": "ACT II",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2024-04-30T00:00:00Z"
+    },
+    {
+      "uuid": "4539cac3-47ae-90e5-3d01-b3812ca3274e",
+      "parentUuid": "843cc465-4f0a-7466-ccda-19a427f8e478",
+      "displayName": "ACT III",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2024-06-26T00:00:00Z"
+    },
+    {
+      "uuid": "843cc465-4f0a-7466-ccda-19a427f8e478",
+      "parentUuid": null,
+      "displayName": "EPISODE 8",
+      "type": null,
+      "endTime": "2024-06-26T00:00:00Z"
+    },
+    {
+      "uuid": "52ca6698-41c1-e7de-4008-8994d2221209",
+      "parentUuid": "d1ad9e7a-4e3f-e8c6-eb1b-148162a5acf7",
+      "displayName": "ACT I",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2024-08-28T00:00:00Z"
+    },
+    {
+      "uuid": "292f58db-4c17-89a7-b1c0-ba988f0e9d98",
+      "parentUuid": "d1ad9e7a-4e3f-e8c6-eb1b-148162a5acf7",
+      "displayName": "ACT II",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2024-10-23T00:00:00Z"
+    },
+    {
+      "uuid": "dcde7346-4085-de4f-c463-2489ed47983b",
+      "parentUuid": "d1ad9e7a-4e3f-e8c6-eb1b-148162a5acf7",
+      "displayName": "ACT III",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2025-01-08T00:00:00Z"
+    },
+    {
+      "uuid": "d1ad9e7a-4e3f-e8c6-eb1b-148162a5acf7",
+      "parentUuid": null,
+      "displayName": "EPISODE 9",
+      "type": null,
+      "endTime": "2025-01-08T00:00:00Z"
+    },
+    {
+      "uuid": "476b0893-4c2e-abd6-c5fe-708facff0772",
+      "parentUuid": "439dd42d-4a59-9e41-b50b-1ebb6810f22c",
+      "displayName": "ACT I",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2025-03-05T00:00:00Z"
+    },
+    {
+      "uuid": "16118998-4705-5813-86dd-0292a2439d90",
+      "parentUuid": "439dd42d-4a59-9e41-b50b-1ebb6810f22c",
+      "displayName": "ACT II",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2025-04-30T00:00:00Z"
+    },
+    {
+      "uuid": "aef237a0-494d-3a14-a1c8-ec8de84e309c",
+      "parentUuid": "439dd42d-4a59-9e41-b50b-1ebb6810f22c",
+      "displayName": "ACT III",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2025-06-25T00:00:00Z"
+    },
+    {
+      "uuid": "439dd42d-4a59-9e41-b50b-1ebb6810f22c",
+      "parentUuid": null,
+      "displayName": "V25",
+      "type": null,
+      "endTime": "2025-06-25T00:00:00Z"
+    },
+    {
+      "uuid": "ac12e9b3-47e6-9599-8fa1-0bb473e5efc7",
+      "parentUuid": "c470d964-4bf4-1261-87aa-c484252f2d66",
+      "displayName": "ACT IV",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2025-08-20T00:00:00Z"
+    },
+    {
+      "uuid": "5adc33fa-4f30-2899-f131-6fba64c5dd3a",
+      "parentUuid": "c470d964-4bf4-1261-87aa-c484252f2d66",
+      "displayName": "ACT V",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2025-10-15T00:00:00Z"
+    },
+    {
+      "uuid": "4c4b8cff-43eb-13d3-8f14-96b783c90cd2",
+      "parentUuid": "c470d964-4bf4-1261-87aa-c484252f2d66",
+      "displayName": "ACT VI",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2026-01-07T00:00:00Z"
+    },
+    {
+      "uuid": "c470d964-4bf4-1261-87aa-c484252f2d66",
+      "parentUuid": null,
+      "displayName": "V25",
+      "type": null,
+      "endTime": "2026-01-07T00:00:00Z"
+    },
+    {
+      "uuid": "3ea2b318-423b-cf86-25da-7cbb0eefbe2d",
+      "parentUuid": "15a01c8a-4637-7b7b-de7b-9f906719c020",
+      "displayName": "ACT I",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2026-03-18T00:00:00Z"
+    },
+    {
+      "uuid": "9d85c932-4820-c060-09c3-668636d4df1b",
+      "parentUuid": "15a01c8a-4637-7b7b-de7b-9f906719c020",
+      "displayName": "ACT II",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2026-04-29T00:00:00Z"
+    },
+    {
+      "uuid": "ce2783e8-44fc-dd48-3da3-33b5ba6c4a22",
+      "parentUuid": "15a01c8a-4637-7b7b-de7b-9f906719c020",
+      "displayName": "ACT III",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2026-06-24T00:00:00Z"
+    },
+    {
+      "uuid": "15a01c8a-4637-7b7b-de7b-9f906719c020",
+      "parentUuid": null,
+      "displayName": "V26",
+      "type": null,
+      "endTime": "2026-06-24T00:00:00Z"
+    },
+    {
+      "uuid": "4f0864e2-40af-28a4-de2c-0e9e64e75f23",
+      "parentUuid": "3737c391-497a-6e82-aeb5-cc9f701f72e2",
+      "displayName": "ACT IV",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2026-08-19T00:00:00Z"
+    },
+    {
+      "uuid": "8102cd81-43a0-d0d7-bd59-47b8fe9bed1b",
+      "parentUuid": "3737c391-497a-6e82-aeb5-cc9f701f72e2",
+      "displayName": "ACT V",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2026-10-14T00:00:00Z"
+    },
+    {
+      "uuid": "d816f426-48ea-f052-117f-9697a155b319",
+      "parentUuid": "3737c391-497a-6e82-aeb5-cc9f701f72e2",
+      "displayName": "ACT VI",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2027-01-06T00:00:00Z"
+    },
+    {
+      "uuid": "3737c391-497a-6e82-aeb5-cc9f701f72e2",
+      "parentUuid": null,
+      "displayName": "V26",
+      "type": null,
+      "endTime": "2027-01-06T00:00:00Z"
+    },
+    {
+      "uuid": "94ba7507-4dc9-ecd0-c20f-4584271b6b00",
+      "parentUuid": "7ac29e8f-4ab6-18ce-4d69-6b8c59fc3e2b",
+      "displayName": "ACT I",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2027-03-17T00:00:00Z"
+    },
+    {
+      "uuid": "3e2a2204-42b3-88aa-239a-d8abf3bf895b",
+      "parentUuid": "7ac29e8f-4ab6-18ce-4d69-6b8c59fc3e2b",
+      "displayName": "ACT II",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2027-04-28T00:00:00Z"
+    },
+    {
+      "uuid": "cd767359-4da0-4904-837b-01a7f45e9faf",
+      "parentUuid": "7ac29e8f-4ab6-18ce-4d69-6b8c59fc3e2b",
+      "displayName": "ACT III",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2027-06-23T00:00:00Z"
+    },
+    {
+      "uuid": "7ac29e8f-4ab6-18ce-4d69-6b8c59fc3e2b",
+      "parentUuid": "dab79ada-4413-c2ce-ad61-2da0081d0351",
+      "displayName": "V27",
+      "type": null,
+      "endTime": "2027-06-23T00:00:00Z"
+    },
+    {
+      "uuid": "f4c74863-4a2c-3af2-8032-07a2043280c7",
+      "parentUuid": "2b5128cc-41ab-7ed5-dc93-d6a0b0e38ebc",
+      "displayName": "ACT IV",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2027-08-18T00:00:00Z"
+    },
+    {
+      "uuid": "21716848-4d71-7c2a-048e-7bb1a0c65b42",
+      "parentUuid": "2b5128cc-41ab-7ed5-dc93-d6a0b0e38ebc",
+      "displayName": "ACT V",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2027-10-13T00:00:00Z"
+    },
+    {
+      "uuid": "2d099191-4e48-453e-ec6a-0b809a8ddc70",
+      "parentUuid": "2b5128cc-41ab-7ed5-dc93-d6a0b0e38ebc",
+      "displayName": "ACT VI",
+      "type": "EAresSeasonType::Act",
+      "endTime": "2028-01-05T00:00:00Z"
+    },
+    {
+      "uuid": "2b5128cc-41ab-7ed5-dc93-d6a0b0e38ebc",
+      "parentUuid": "dab79ada-4413-c2ce-ad61-2da0081d0351",
+      "displayName": "V27",
+      "type": null,
+      "endTime": "2028-01-05T00:00:00Z"
+    },
+    {
+      "uuid": "dab79ada-4413-c2ce-ad61-2da0081d0351",
+      "parentUuid": null,
+      "displayName": "V27",
+      "type": "EAresSeasonType::Era",
+      "endTime": "2028-01-05T00:00:00Z"
+    }
+  ]
+}

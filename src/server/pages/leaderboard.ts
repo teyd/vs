@@ -1,4 +1,3 @@
-import { finishedActs } from "../acts.ts";
 import { BOARD_SIZE } from "../resource.ts";
 import { type LeaderboardPage, type Platform, PLATFORMS, type Read, REGIONS } from "../../shared/api.ts";
 import { MAX_LEADERBOARD_PAGE } from "../backend.ts";
@@ -59,7 +58,7 @@ export const leaderboardPage = (
     status: missing ? 400 : 200,
     title: `${name} leaderboard, page ${data.page}`,
     description: `Valorant ${PLATFORM_NAMES[platform]} leaderboard for ${name}.`,
-    cacheControl: missing || meta.stale ? NO_STORE : CACHE_LIVE,
+    cacheControl: data.unavailable || missing || meta.stale ? NO_STORE : CACHE_LIVE,
     body: (h) => [
       h.h1(`${name} leaderboard`),
       ...switchers(h, region, platform, act),
@@ -72,7 +71,7 @@ export const leaderboardPage = (
             "Act ",
             h.select.attr("name", "act").children([
               h.option.attr("value", "").children("Current"),
-              ...finishedActs().map(({ label, id }) =>
+              ...(data.acts ?? []).map(({ label, id }) =>
                 h.option
                   .attr("value", id)
                   .attr("selected", id === act ? "" : undefined)
@@ -105,9 +104,10 @@ export const leaderboardPage = (
               : "No positions available for this act.",
           ),
       ...dataNotices(h, meta),
-      h.p.children([`${formatNumber(data.total)} players. Updated `, time(h, data.updatedAt), "."]),
+      !data.unavailable &&
+        h.p.children([`${formatNumber(data.total)} players. Updated `, time(h, data.updatedAt), "."]),
       data.entries.length === 0
-        ? h.p("There are no players on this page.")
+        ? h.p(data.unavailable ? "No leaderboard available for this act." : "There are no players on this page.")
         : (() => {
             const tdN = h.td.class("n");
             const bdiNo = h.bdi.attr("translate", "no");

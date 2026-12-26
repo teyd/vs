@@ -1,6 +1,7 @@
 /** The single Durable Object: owns the upstream budget, data cache, and rendered HTML cache. */
 import { DurableObject } from "cloudflare:workers";
 import type { CachedHtml, Outcome, PageOutcome, Query } from "../shared/api.ts";
+import { createCatalog } from "./catalog.ts";
 import { createBackend } from "./backend.ts";
 import { createGateway } from "./gateway.ts";
 import { liveSource, sampleSource } from "./source.ts";
@@ -39,7 +40,7 @@ export class StatsObject extends DurableObject<StatsObjectEnv> {
     const source = key ? liveSource(key) : sampleSource;
     this.#store = createStore(sql);
     const gateway = createGateway({ source, store: this.#store, perMinute });
-    this.#backend = createBackend(gateway);
+    this.#backend = createBackend(gateway, Date.now, createCatalog(key ? ctx.storage.kv : undefined));
   }
 
   #getHtml(htmlKey: string, now: number): CachedHtml | undefined {

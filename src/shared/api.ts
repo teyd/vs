@@ -1,7 +1,8 @@
 /** The read API contract between the server and the pages. Plain JSON data; no runtime server code. */
 import { Schema } from "effect";
 
-export const MODES = {
+// Approved order and offline labels. New HenrikDev queues follow these entries.
+export const MODES: Readonly<Record<string, string>> = {
   competitive: "Competitive",
   unrated: "Unrated",
   deathmatch: "Deathmatch",
@@ -23,7 +24,7 @@ export const MODES = {
   skirmishascension2v2: "Ascension 2v2",
   newmap: "Summit",
 } as const;
-export type Mode = keyof typeof MODES;
+export type Mode = string;
 export const REGIONS = ["na", "eu", "ap", "kr", "br", "latam"] as const;
 export const PLATFORMS = ["pc", "console"] as const;
 export type Region = (typeof REGIONS)[number];
@@ -188,6 +189,7 @@ export type OverviewSection = "rank" | "history" | "storedHistory" | "matches";
 export interface PlayerOverview {
   readonly platform: Platform;
   readonly mode: Mode;
+  readonly modes?: Readonly<Record<string, string>>;
   readonly account: Account;
   /** null when the section could not be loaded; see `unavailable`. */
   readonly rank: Rank | null;
@@ -207,6 +209,8 @@ export interface LeaderboardEntry {
 }
 
 export interface LeaderboardPage {
+  readonly acts?: ReadonlyArray<{ id: string; label: string }>;
+  readonly unavailable?: boolean;
   readonly page: number;
   readonly pageSize: number;
   readonly total: number;

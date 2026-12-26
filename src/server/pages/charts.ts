@@ -250,12 +250,12 @@ type Act = Rank["seasons"][number];
 export const actRate = (s: Act) => (s.games > 0 && s.wins >= 0 && s.wins <= s.games ? (100 * s.wins) / s.games : null);
 export const actChart = (h: H, seasons: readonly Act[]) => {
   const ordered = seasons.toReversed();
-  const name = (s: Act) => s.season.replace(/^e(\d+)a(\d+)$/i, "E$1 Act $2");
+  const name = (s: Act) => s.season;
   if (!ordered.length) return false;
   const samples = ordered.map((s) => ({ value: actRate(s) }));
   const labels: Label[] = [];
   for (const [i, s] of ordered.entries()) {
-    const episode = /^e(\d+)a/i.exec(s.season)?.[1];
+    const episode = /^([EV]\d+) Act /.exec(s.season)?.[1];
     if (episode && labels.at(-1)?.[1] !== episode) labels.push([(100 * (i + 0.5)) / ordered.length, episode]);
   }
   return chart(h, {
@@ -273,7 +273,7 @@ export const actChart = (h: H, seasons: readonly Act[]) => {
           h.span("● 50–54%"),
           h.span.class("win").children("■ 55% and up"),
         ]),
-      h.p.class("key").children("Dots are 5 points apart. Axis numbers are episodes."),
+      h.p.class("key").children("Dots are 5 points apart. Axis labels mark episodes and seasons."),
     ]),
     text: ordered
       .map((s, i) => `${name(s)}: ${samples[i]!.value === null ? "no games" : `${samples[i]!.value!.toFixed(1)}%`}`)

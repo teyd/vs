@@ -20,7 +20,9 @@ export const AccoladesBody = Schema.Struct({
     account: identity,
     summary: Schema.Struct({
       all_time: totals,
-      seasons: Schema.Array(Schema.Struct({ season: Schema.Struct({ short: maybe(S) }), accolades: totals })),
+      seasons: Schema.Array(
+        Schema.Struct({ season: Schema.Struct({ id: maybe(S), short: maybe(S) }), accolades: totals }),
+      ),
     }),
     matches: Schema.Array(
       Schema.Struct({

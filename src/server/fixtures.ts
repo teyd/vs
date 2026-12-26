@@ -25,7 +25,7 @@ const ROSTER = [
 ];
 const AGENTS = ["Jett", "Sova", "Omen", "Killjoy", "Sage", "Raze", "Breach", "Viper", "Cypher", "Reyna"];
 const MAPS = ["Ascent", "Bind", "Haven", "Split", "Lotus"];
-const SEASON = { id: uuid(2, 1), short: "e11a1" };
+const SEASON = { short: "e11a1" };
 const TIER = { id: 18, name: "Diamond 1" };
 const day = (n: number) => `2026-12-${String(20 - n).padStart(2, "0")}T18:00:00.000Z`;
 const mapOf = (n: number) => ({ id: uuid(3, n % MAPS.length), name: MAPS[n % MAPS.length] });
@@ -126,7 +126,7 @@ const mmr = {
     games_needed_for_rating: 0,
     leaderboard_placement: null,
   },
-  peak: { tier: { id: 21, name: "Ascendant 1" }, rr: 12, season: { id: uuid(2, 0), short: "e10a6" } },
+  peak: { tier: { id: 21, name: "Ascendant 1" }, rr: 12, season: { short: "e10a6" } },
   ranked_state: { is_leaderboard_anonymized: false },
   seasonal: [
     { season: SEASON, end_tier: TIER, end_rr: 47, wins: 31, games: 58 },

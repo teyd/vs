@@ -10,9 +10,9 @@
 
 **RR** (rank rating): points within a tier, gained or lost per competitive match.
 
-**Act** (season): a ranked period, written like `e11a1` (episode 11, act 1).
+**Act** (season): a ranked period identified by its season UUID. Labels combine the parent episode or year and act number, such as `E9 Act 3` or `V26 Act 5`.
 
-**Mode**: a queue such as Competitive or Swiftplay. Match history shows one mode at a time.
+**Mode**: a queue such as Competitive or Swiftplay. Match history filters by one HenrikDev queue ID at a time, such as `hurm` for Team Deathmatch.
 
 **Leaderboard**: the ordered list of the highest-rated players of a region and platform. There is none for console, because the data source only has the PC one.
 

@@ -37,4 +37,6 @@ Use [Alchemy](https://alchemy.run/) to deploy to the Cloudflare Workers free pla
 
 ---
 
-Valorant data comes from the [HenrikDev API](https://docs.henrikdev.xyz/).
+Player and leaderboard data comes from [HenrikDev](https://docs.henrikdev.xyz/). The Durable Object caches [Valorant-API](https://valorant-api.com/) seasons and game mode names for a day. A new season UUID or queue seen in an existing HenrikDev response triggers an early refresh. The last good data and bundled defaults cover outages.
+
+The act picker lists finished ranked acts after a one-day rollover window. Current always uses HenrikDev’s default. New queues seen on status or match pages appear under More modes. Only HenrikDev queue IDs and supported aliases can filter stored matches; game assets alone can include practice modes.

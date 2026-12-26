@@ -29,7 +29,8 @@ const B = Schema.Boolean;
 const maybe = <T extends Schema.Constraint>(schema: T) => Schema.optional(Schema.NullOr(schema));
 
 const Tier = Schema.Struct({ id: N, name: S });
-const Season = Schema.Struct({ short: S });
+const Season = Schema.Struct({ id: maybe(S), short: maybe(S) });
+const seasonId = (s: typeof Season.Type) => s.id?.toLowerCase() || s.short || "Unknown act";
 const Named = Schema.Struct({ name: S });
 
 const AccountBody = Schema.Struct({
@@ -202,9 +203,9 @@ const rank = ({ data }: typeof MmrBody.Type): Rank => ({
       data.ranked_state?.is_leaderboard_anonymized === true ? null : (data.current.leaderboard_placement?.rank ?? null),
     gamesNeededForRating: data.current.games_needed_for_rating,
   },
-  peak: data.peak ? { tier: data.peak.tier, rr: data.peak.rr, season: data.peak.season.short } : null,
+  peak: data.peak ? { tier: data.peak.tier, rr: data.peak.rr, season: seasonId(data.peak.season) } : null,
   seasons: data.seasonal.map((s) => ({
-    season: s.season.short,
+    season: seasonId(s.season),
     tier: s.end_tier,
     rr: s.end_rr,
     wins: s.wins,
@@ -222,7 +223,7 @@ const history = ({ data }: typeof HistoryBody.Type): Array<RankHistoryEntry> =>
     rrChange: h.last_change,
     rrBefore: h.rr_before_update ?? null,
     elo: h.elo,
-    season: h.season.short,
+    season: seasonId(h.season),
   }));
 
 /** Upstream blanks the Riot ID of players who hide it. */
@@ -251,7 +252,7 @@ const info = (match: typeof Match.Type): MatchInfo => ({
   startedAt: match.metadata.started_at,
   lengthMs: match.metadata.game_length_in_ms,
   completed: match.metadata.is_completed,
-  season: match.metadata.season.short,
+  season: seasonId(match.metadata.season),
   teams: match.teams.map((t) => ({
     teamId: t.team_id,
     won: t.won,

@@ -7,8 +7,8 @@ import {
   isRiotName,
   isRiotTag,
   type MatchSummary,
-  MODES,
-  type Mode,
+  type MatchDetail,
+  type LeaderboardPage,
   NotFound,
   type Outcome,
   type OverviewSection,
@@ -26,11 +26,11 @@ import {
   UpstreamBusy,
   UpstreamError,
 } from "../shared/api.ts";
-import { finishedActs } from "./acts.ts";
+import { createCatalog } from "./catalog.ts";
 import type { Premier, Profile, ServiceStatus, Team } from "./features.ts";
 import type { Gateway } from "./gateway.ts";
 import { makeVisitorLimiter } from "./limiter.ts";
-import { BOARD_SIZE, LEADERBOARD_PAGE_SIZE, type Resource } from "./resource.ts";
+import { BOARD_SIZE, LEADERBOARD_PAGE_SIZE, lifetime, type Resource } from "./resource.ts";
 
 export const MAX_LEADERBOARD_PAGE = BOARD_SIZE / LEADERBOARD_PAGE_SIZE;
 
@@ -95,7 +95,11 @@ const settle = <A>(promise: Promise<A>): Promise<Settled<A>> =>
     }),
   );
 
-export const createBackend = (gateway: Gateway, now: () => number = () => Date.now()) => {
+export const createBackend = (
+  gateway: Gateway,
+  now: () => number = () => Date.now(),
+  catalog = createCatalog(undefined, undefined, now),
+) => {
   const visitors = makeVisitorLimiter();
   const read = <A>(resource: Resource) => gateway.read(resource) as Promise<Read<A>>;
 
@@ -117,7 +121,7 @@ export const createBackend = (gateway: Gateway, now: () => number = () => Date.n
 
   const overview = async (query: Extract<Query, { kind: "player" }>): Promise<Read<PlayerOverview>> => {
     const { mode = "competitive" } = query;
-    if (!Object.hasOwn(MODES, mode)) throw new InvalidRequest({ message: "unknown mode" });
+    if (!catalog.hasMode(mode)) throw new InvalidRequest({ message: "unknown mode" });
     const { account, player } = await playerAccount(query);
     const { platform } = player;
     const [rank, history, stored, matches] = await Promise.all([
@@ -128,7 +132,7 @@ export const createBackend = (gateway: Gateway, now: () => number = () => Date.n
       mode === "competitive"
         ? settle(read<ReadonlyArray<RankHistoryEntry>>({ kind: "storedHistory", ...player }))
         : Promise.resolve(null),
-      settle(read<ReadonlyArray<MatchSummary>>({ kind: "matches", ...player, mode: mode as Mode })),
+      settle(read<ReadonlyArray<MatchSummary>>({ kind: "matches", ...player, mode })),
     ]);
     const unavailable: Array<{ section: OverviewSection; error: ErrorBody }> = [];
     const metas = [account.meta];
@@ -144,11 +148,21 @@ export const createBackend = (gateway: Gateway, now: () => number = () => Date.n
     const archive = stored && section("storedHistory", stored);
     // Live history supersedes archived records for the same match.
     const ratings = new Map([...(archive ?? []), ...(recent ?? [])].map((r) => [r.matchId, r]));
+    const ranking = section("rank", rank);
+    const ids = ranking?.seasons.map((s) => s.season) ?? [];
+    if (ranking?.peak) ids.push(ranking.peak.season);
+    for (const entry of ratings.values()) ids.push(entry.season);
+    await catalog.ensure(ids);
     const data: PlayerOverview = {
+      modes: catalog.modes(),
       account: account.data,
       platform,
-      rank: section("rank", rank),
-      mode: mode as Mode,
+      rank: ranking && {
+        ...ranking,
+        peak: ranking.peak && { ...ranking.peak, season: catalog.label(ranking.peak.season) },
+        seasons: ranking.seasons.map((s) => ({ ...s, season: catalog.label(s.season) })),
+      },
+      mode,
       history: recent || archive ? [...ratings.values()] : null,
       matches: section("matches", matches),
       unavailable,
@@ -183,7 +197,16 @@ export const createBackend = (gateway: Gateway, now: () => number = () => Date.n
           kind: "accolades",
           ...resource,
         });
-        return { data: { ...base, kind: query.kind, awards: awards.data }, meta: combined(account, awards) };
+        const { summary } = awards.data;
+        await catalog.ensure(summary.seasons.map((s) => s.season.id ?? ""));
+        const seasons = summary.seasons.map((s) => ({
+          ...s,
+          season: { short: catalog.label(s.season.id || s.season.short || "Unknown act") },
+        }));
+        return {
+          data: { ...base, kind: query.kind, awards: { ...awards.data, summary: { ...summary, seasons } } },
+          meta: combined(account, awards),
+        };
       }
       case "premier": {
         const region = regionOf(query.region);
@@ -207,8 +230,21 @@ export const createBackend = (gateway: Gateway, now: () => number = () => Date.n
         if (!a.ok && !b.ok) throw a.error;
         const reports = a.ok ? a.value : null;
         const queues = b.ok ? b.value : null;
+        if (queues?.data)
+          await catalog.ensure(
+            [],
+            queues.data.map((q) => ({ id: q.mode_id, name: q.mode })),
+          );
         return {
-          data: { reports: reports?.data ?? null, queues: queues?.data ?? null },
+          data: {
+            reports: reports?.data ?? null,
+            queues:
+              queues?.data?.map((q) =>
+                q.mode === "Unknown" && !q.mode_id.startsWith("premier-")
+                  ? { ...q, mode: catalog.modeName(q.mode_id, q.mode) }
+                  : q,
+              ) ?? null,
+          },
           meta: reports && queues ? combined(reports, queues) : (reports ?? queues)!.meta,
         };
       }
@@ -221,7 +257,17 @@ export const createBackend = (gateway: Gateway, now: () => number = () => Date.n
       case "match": {
         const region = regionOf(query.region);
         if (!UUID.test(query.matchId)) throw new InvalidRequest({ message: "invalid match id" });
-        return read({ kind: "match", region, matchId: query.matchId });
+        const match = await read<MatchDetail>({ kind: "match", region, matchId: query.matchId });
+        const { queue, queueId, season } = match.data;
+        await catalog.ensure([season], queueId ? [{ id: queueId, name: queue }] : []);
+        return {
+          ...match,
+          data: {
+            ...match.data,
+            season: catalog.label(season),
+            queue: queueId ? catalog.modeName(queueId, queue) : queue,
+          },
+        };
       }
       case "leaderboard": {
         const region = regionOf(query.region);
@@ -231,9 +277,42 @@ export const createBackend = (gateway: Gateway, now: () => number = () => Date.n
           throw new InvalidRequest({ message: "invalid page" });
         if (platform !== "pc") throw new InvalidRequest({ message: "console leaderboard unavailable" });
         const act = query.act;
-        if (act !== undefined && !finishedActs().some((a) => a.id === act))
-          throw new InvalidRequest({ message: "unknown act" });
-        return read({ kind: "leaderboard", region, platform, page, ...(act ? { act } : {}) });
+        await catalog.ensure();
+        const acts = catalog.finished();
+        if (act !== undefined && !acts.some((a) => a.id === act)) throw new InvalidRequest({ message: "unknown act" });
+        try {
+          const board = await read<LeaderboardPage>({
+            kind: "leaderboard",
+            region,
+            platform,
+            page,
+            ...(act ? { act } : {}),
+          });
+          return {
+            ...board,
+            data: { ...board.data, acts },
+            meta: {
+              ...board.meta,
+              ...(board.meta.freshUntil !== undefined
+                ? { freshUntil: Math.min(board.meta.freshUntil, now() + lifetime.leaderboard.ttl) }
+                : {}),
+            },
+          };
+        } catch (error) {
+          if (!(error instanceof NotFound)) throw error;
+          return {
+            data: {
+              page,
+              pageSize: LEADERBOARD_PAGE_SIZE,
+              total: 0,
+              entries: [],
+              acts,
+              updatedAt: "",
+              unavailable: true,
+            },
+            meta: { source: "live", fetchedAt: now(), stale: false },
+          };
+        }
       }
     }
   };

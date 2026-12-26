@@ -73,7 +73,7 @@ const accolades = (h: H, { summary, matches }: Extract<Profile, { kind: "accolad
     ...summary.seasons.map((s, i) =>
       h.details
         .key(String(i))
-        .children([h.summary(s.season.short?.toUpperCase() || "Unknown act"), totals("Act accolades", s.accolades)]),
+        .children([h.summary(s.season.short || "Unknown act"), totals("Act accolades", s.accolades)]),
     ),
     !summary.seasons.length && h.p("No act totals reported."),
     h.h2("Recent matches"),

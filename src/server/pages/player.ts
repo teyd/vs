@@ -29,12 +29,9 @@ const rankSection = (h: H, rank: Rank): Child => {
     current.gamesNeededForRating > 0 && h.dd(String(current.gamesNeededForRating)),
     h.dt("Peak"),
     // The upstream sends 0 RR for peaks it has no rating for, so 0 is left out.
-    h.dd(peak ? `${peak.tier.name}, ${peak.rr > 0 ? `${peak.rr} RR, ` : ""}${actName(peak.season)}` : "None recorded"),
+    h.dd(peak ? `${peak.tier.name}, ${peak.rr > 0 ? `${peak.rr} RR, ` : ""}${peak.season}` : "None recorded"),
   ]);
 };
-
-const actName = (code: string) =>
-  code.replace(/^e(\d+)a(\d+)$/i, "Episode $1, Act $2").replace(/^v(\d+)a(\d+)$/i, "V$1, Act $2");
 
 const order = new Intl.Collator("en", { numeric: true });
 export const actTotal = (seasons: Rank["seasons"]) => {
@@ -57,7 +54,7 @@ const acts = (h: H, rank: Rank) => {
           columns: [["Act"], ["Rank"], ["Wins", "n"], ["Games", "n"], ["Win %", "n"]],
           rows: seasons.map((s) =>
             h.tr.children([
-              h.td(actName(s.season).replace("Episode ", "E").replace(", Act ", " Act ")),
+              h.td(s.season),
               h.td(s.tier.id < 3 ? "Unranked" : s.tier.name),
               tdN.children(String(s.wins)),
               tdN.children(String(s.games)),
@@ -104,7 +101,8 @@ const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOv
   const ranked = mode === "competitive";
   const ffa = mode === "deathmatch";
   const rows = matchRows(history, matches);
-  const modes = Object.keys(MODES) as Mode[];
+  const names = data.modes ?? MODES;
+  const modes = Object.keys(names);
   const links = (list: Mode[]) =>
     h.ul.children(
       list.map((id) =>
@@ -112,7 +110,7 @@ const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOv
           h.a
             .attr("href", playerPath(account.puuid, platform, id))
             .attr("aria-current", mode === id ? "page" : "false")
-            .children(MODES[id]),
+            .children(names[id] ?? id),
         ),
       ),
     );
@@ -144,7 +142,7 @@ const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOv
           ? false
           : h.p("No stored matches for this mode.")
       : table(h, {
-          label: `${MODES[mode]} matches`,
+          label: `${names[mode] ?? mode} matches`,
           columns: [
             ["Map"],
             ...(ffa ? [] : ([["Result"]] as const)),
@@ -192,8 +190,8 @@ export const playerPage = ({ data, meta }: Read<PlayerOverview>): Page => {
   };
   return {
     status: 200,
-    title: `${riotId} – ${MODES[data.mode]} stats`,
-    description: `Rank, act history and ${MODES[data.mode]} matches of ${riotId}.`,
+    title: `${riotId} – ${(data.modes ?? MODES)[data.mode] ?? data.mode} stats`,
+    description: `Rank, act history and ${(data.modes ?? MODES)[data.mode] ?? data.mode} matches of ${riotId}.`,
     cacheControl: meta.stale || data.unavailable.length > 0 ? NO_STORE : CACHE_LIVE,
     body: (h) => [
       h.h1.children([riotName(h, account.name), h.span.attr("translate", "no").children(`#${account.tag}`)]),

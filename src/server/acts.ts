@@ -1,6 +1,6 @@
 // https://valorant-api.com/v1/seasons, 2026-12-26. Ranked leaderboards began in Episode 2.
 // Keep the default on HenrikDev's current season even beyond the published calendar.
-const acts = [
+export const fallbackActs = [
   { id: "2d099191-4e48-453e-ec6a-0b809a8ddc70", label: "V27 Act 6", end: "2028-01-05" },
   { id: "21716848-4d71-7c2a-048e-7bb1a0c65b42", label: "V27 Act 5", end: "2027-10-13" },
   { id: "f4c74863-4a2c-3af2-8032-07a2043280c7", label: "V27 Act 4", end: "2027-08-18" },
@@ -44,7 +44,3 @@ const acts = [
   { id: "ab57ef51-4e59-da91-cc8d-51a5a2b9b8ff", label: "E2 Act 2", end: "2021-04-27" },
   { id: "97b6e739-44cc-ffa7-49ad-398ba502ceb0", label: "E2 Act 1", end: "2021-03-02" },
 ];
-
-// Allow a day for regional rollovers before applying the archive TTL.
-const indexed = acts.map((act) => ({ ...act, cutoff: Date.parse(act.end) + 86_400_000 }));
-export const finishedActs = (now = Date.now()) => indexed.filter((act) => act.cutoff <= now);
