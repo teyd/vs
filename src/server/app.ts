@@ -17,10 +17,11 @@ import { crashedPage, errorPage, methodNotAllowedPage, notFoundPage } from "./pa
 import { BOARD_SIZE, LEADERBOARD_PAGE_SIZE } from "./resource.ts";
 import { StatsApi } from "./stats-api.ts";
 
+const encoder = new TextEncoder();
 let styleHash: Promise<string> | undefined;
 const hashStyle = () =>
   (styleHash ??= crypto.subtle
-    .digest("SHA-256", new TextEncoder().encode(STYLE))
+    .digest("SHA-256", encoder.encode(STYLE))
     .then((digest) => btoa(String.fromCharCode(...new Uint8Array(digest)))));
 
 const ROBOTS = `User-agent: *
@@ -37,7 +38,7 @@ const ROBOTS_CACHE = "public, max-age=86400";
 /** Weak, because the edge may re-encode the body. */
 const entityTag = (body: string) =>
   Effect.promise(async () => {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
+    const digest = await crypto.subtle.digest("SHA-256", encoder.encode(body));
     const hex = Array.from(new Uint8Array(digest, 0, 16), (byte) => byte.toString(16).padStart(2, "0")).join("");
     return `W/"${hex}"`;
   });
@@ -49,16 +50,24 @@ const matchesTag = (ifNoneMatch: string, etag: string): boolean => {
   return (ifNoneMatch.match(/(?:W\/)?"[^"]*"/g) ?? []).some((tag) => tag.replace(/^W\//, "") === opaque);
 };
 
-const securityHeaders = Effect.map(Effect.promise(hashStyle), (hash): Record<string, string> => ({
-  "content-security-policy": `default-src 'none'; style-src 'sha256-${hash}'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
-  "x-content-type-options": "nosniff",
-  "x-frame-options": "DENY",
-  "referrer-policy": "same-origin",
-  "permissions-policy": "camera=(), geolocation=(), microphone=()",
-  "strict-transport-security": "max-age=31536000",
-  "cross-origin-opener-policy": "same-origin",
-  "cross-origin-resource-policy": "same-origin",
-}));
+let cachedSecurityHeaders: Readonly<Record<string, string>> | undefined;
+const securityHeaders: Effect.Effect<Readonly<Record<string, string>>> = Effect.suspend(() =>
+  cachedSecurityHeaders !== undefined
+    ? Effect.succeed(cachedSecurityHeaders)
+    : Effect.map(Effect.promise(hashStyle), (hash) => {
+        cachedSecurityHeaders = {
+          "content-security-policy": `default-src 'none'; style-src 'sha256-${hash}'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+          "referrer-policy": "same-origin",
+          "permissions-policy": "camera=(), geolocation=(), microphone=()",
+          "strict-transport-security": "max-age=31536000",
+          "cross-origin-opener-policy": "same-origin",
+          "cross-origin-resource-policy": "same-origin",
+        };
+        return cachedSecurityHeaders;
+      }),
+);
 
 const decodeSegment = (segment: string): string => {
   try {

@@ -76,6 +76,34 @@ describe("decode", () => {
     expect(message).not.toContain("12345");
   });
 
+  it("validates leaderboard shapes without leaking values", () => {
+    const lb = { kind: "leaderboard", region: "eu", platform: "pc", page: 1 } as const;
+    const bad = decodeResource(lb, {
+      results: { total: 1 },
+      data: {
+        updated_at: "2026-12-26T00:00:00.000Z",
+        players: [
+          {
+            leaderboard_rank: 1,
+            is_anonymized: false,
+            is_banned: false,
+            puuid: null,
+            name: "SecretPlayer",
+            tag: "TAG",
+            rr: "bad-rr-value",
+            wins: 10,
+            tier: 27,
+          },
+        ],
+      },
+    });
+    expect(Result.isFailure(bad)).toBe(true);
+    const failure = Result.isFailure(bad) ? bad.failure : "";
+    expect(failure).toBe('at ["data"]["players"][0]["rr"]');
+    expect(failure).not.toContain("bad-rr-value");
+    expect(failure).not.toContain("SecretPlayer");
+  });
+
   it("requests only the selected queue and orients scores to the player", () => {
     const r = { kind: "matches", ...player, puuid: samplePuuid(1), mode: "hurm" } as const;
     expect(upstreamPath(r)).toBe(`/v1/by-puuid/stored-matches/eu/${samplePuuid(1)}?mode=hurm&size=20`);

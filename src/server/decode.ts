@@ -160,25 +160,66 @@ const roundStats = (kills: ReadonlyArray<typeof Kill.Type>, rounds: typeof Match
 
 const MatchBody = Schema.Struct({ data: Schema.Struct({ ...Match.fields, kills: maybe(Schema.Array(Kill)) }) });
 
-const LeaderboardBody = Schema.Struct({
-  data: Schema.Struct({
-    updated_at: S,
-    players: Schema.Array(
-      Schema.Struct({
-        leaderboard_rank: N,
-        is_anonymized: B,
-        is_banned: B,
-        puuid: maybe(S),
-        name: S,
-        tag: S,
-        rr: N,
-        wins: N,
-        tier: N,
-      }),
-    ),
-  }),
-  results: Schema.Struct({ total: N }),
-});
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const isFiniteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+
+/** Hand-validated fast path for 15,000-row leaderboards; reports field paths only, never values. */
+const decodeLeaderboard = (body: unknown, page: number): Result.Result<LeaderboardPage, string> => {
+  if (!isRecord(body)) return Result.fail("at []");
+  const results = body["results"];
+  if (!isRecord(results)) return Result.fail('at ["results"]');
+  const total = results["total"];
+  if (!isFiniteNumber(total)) return Result.fail('at ["results"]["total"]');
+  const data = body["data"];
+  if (!isRecord(data)) return Result.fail('at ["data"]');
+  const updatedAt = data["updated_at"];
+  if (typeof updatedAt !== "string") return Result.fail('at ["data"]["updated_at"]');
+  const players = data["players"];
+  if (!Array.isArray(players)) return Result.fail('at ["data"]["players"]');
+  const limit = Math.min(players.length, BOARD_SIZE);
+  const entries: Array<LeaderboardPage["entries"][number]> = [];
+  for (let i = 0; i < players.length; i++) {
+    const p = players[i];
+    if (!isRecord(p)) return Result.fail(`at ["data"]["players"][${i}]`);
+    const rank = p["leaderboard_rank"];
+    if (!isFiniteNumber(rank)) return Result.fail(`at ["data"]["players"][${i}]["leaderboard_rank"]`);
+    const isAnonymized = p["is_anonymized"];
+    if (typeof isAnonymized !== "boolean") return Result.fail(`at ["data"]["players"][${i}]["is_anonymized"]`);
+    const isBanned = p["is_banned"];
+    if (typeof isBanned !== "boolean") return Result.fail(`at ["data"]["players"][${i}]["is_banned"]`);
+    const puuid = p["puuid"];
+    if (puuid !== undefined && puuid !== null && typeof puuid !== "string")
+      return Result.fail(`at ["data"]["players"][${i}]["puuid"]`);
+    const name = p["name"];
+    if (typeof name !== "string") return Result.fail(`at ["data"]["players"][${i}]["name"]`);
+    const tag = p["tag"];
+    if (typeof tag !== "string") return Result.fail(`at ["data"]["players"][${i}]["tag"]`);
+    const rr = p["rr"];
+    if (!isFiniteNumber(rr)) return Result.fail(`at ["data"]["players"][${i}]["rr"]`);
+    const wins = p["wins"];
+    if (!isFiniteNumber(wins)) return Result.fail(`at ["data"]["players"][${i}]["wins"]`);
+    const tierId = p["tier"];
+    if (!isFiniteNumber(tierId)) return Result.fail(`at ["data"]["players"][${i}]["tier"]`);
+    if (i < limit) {
+      entries.push({
+        rank,
+        player: isAnonymized || !name || !tag ? null : { puuid: puuid ?? null, name, tag },
+        rr,
+        wins,
+        tierId,
+        banned: isBanned,
+      });
+    }
+  }
+  return Result.succeed({
+    page,
+    pageSize: LEADERBOARD_PAGE_SIZE,
+    total: Math.min(total, players.length, BOARD_SIZE),
+    updatedAt,
+    entries,
+  });
+};
 
 const account = ({ data }: typeof AccountBody.Type): Account => ({
   puuid: data.puuid.toLowerCase(),
@@ -295,21 +336,6 @@ const summaries = ({ data }: typeof MatchListBody.Type): Array<MatchSummary> =>
       score: sides && own + other > 0 ? [own, other] : null,
     };
   });
-const leaderboard = ({ data, results }: typeof LeaderboardBody.Type, page: number): LeaderboardPage => ({
-  page,
-  pageSize: LEADERBOARD_PAGE_SIZE,
-  total: Math.min(results.total, data.players.length, BOARD_SIZE),
-  updatedAt: data.updated_at,
-  entries: data.players.slice(0, BOARD_SIZE).map((p) => ({
-    rank: p.leaderboard_rank,
-    player: p.is_anonymized || !p.name || !p.tag ? null : { puuid: p.puuid ?? null, name: p.name, tag: p.tag },
-    rr: p.rr,
-    wins: p.wins,
-    tierId: p.tier,
-    banned: p.is_banned,
-  })),
-});
-
 const using = <T extends Schema.ConstraintDecoder<unknown>, A>(schema: T, map: (body: T["Type"]) => A) => {
   const decode = Schema.decodeUnknownResult(schema);
   return (body: unknown): Result.Result<A, string> =>
@@ -324,48 +350,61 @@ const paths = (message: string): string =>
     .filter((line) => line.startsWith("at "))
     .join(", ");
 
+const decodeMastery = using(MasteryBody, (b) => b.data);
+const decodeAccolades = using(AccoladesBody, (b) => b.data);
+const decodePremier = using(TeamBody, (b) => b.data);
+const decodePremierHistory = using(TeamHistoryBody, (b) => b.data);
+const decodeStatus = using(StatusBody, ({ data }) => ({
+  incidents: notices(data.incidents),
+  maintenances: notices(data.maintenances),
+}));
+const decodeQueues = using(QueuesBody, (b) => b.data);
+const decodeAccount = using(AccountBody, account);
+const decodeMmr = using(MmrBody, rank);
+const decodeStoredHistory = using(StoredHistoryBody, ({ data }) => history({ data: { history: data } }));
+const decodeHistory = using(HistoryBody, history);
+const decodeMatches = using(MatchListBody, summaries);
+const decodeMatch = using(MatchBody, detail);
+
 /** A failure means the upstream answered with a shape we do not understand; it names the fields. */
 export const decodeResource = (resource: Resource, body: unknown): Result.Result<unknown, string> => {
   switch (resource.kind) {
     case "mastery":
-      return Result.flatMap(using(MasteryBody, (b) => b.data)(body), (d) =>
+      return Result.flatMap(decodeMastery(body), (d) =>
         d.account.puuid.toLowerCase() === resource.puuid ? Result.succeed(d.agents) : Result.fail("at account.puuid"),
       );
     case "accolades":
-      return Result.flatMap(using(AccoladesBody, (b) => b.data)(body), (d) =>
+      return Result.flatMap(decodeAccolades(body), (d) =>
         d.account.puuid.toLowerCase() === resource.puuid
           ? Result.succeed(personalAwards(d, resource.puuid))
           : Result.fail("at account.puuid"),
       );
     case "premier":
-      return using(TeamBody, (b) => b.data)(body);
+      return decodePremier(body);
     case "premierHistory":
-      return using(TeamHistoryBody, (b) => b.data)(body);
+      return decodePremierHistory(body);
     case "status":
-      return using(StatusBody, ({ data }) => ({
-        incidents: notices(data.incidents),
-        maintenances: notices(data.maintenances),
-      }))(body);
+      return decodeStatus(body);
     case "queues":
-      return using(QueuesBody, (b) => b.data)(body);
+      return decodeQueues(body);
     case "account":
     case "accountByPuuid":
-      return Result.flatMap(using(AccountBody, account)(body), (value) =>
+      return Result.flatMap(decodeAccount(body), (value) =>
         isPuuid(value.puuid) && (resource.kind === "account" || value.puuid === resource.puuid)
           ? Result.succeed(value)
           : Result.fail('at ["data"]["puuid"]'),
       );
     case "mmr":
-      return using(MmrBody, rank)(body);
+      return decodeMmr(body);
     case "storedHistory":
-      return using(StoredHistoryBody, ({ data }) => history({ data: { history: data } }))(body);
+      return decodeStoredHistory(body);
     case "history":
-      return using(HistoryBody, history)(body);
+      return decodeHistory(body);
     case "matches":
-      return using(MatchListBody, summaries)(body);
+      return decodeMatches(body);
     case "match":
-      return using(MatchBody, detail)(body);
+      return decodeMatch(body);
     case "leaderboard":
-      return using(LeaderboardBody, (decoded) => leaderboard(decoded, resource.page))(body);
+      return decodeLeaderboard(body, resource.page);
   }
 };

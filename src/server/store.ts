@@ -30,6 +30,28 @@ export const MAX_ENTRIES = 600;
 export const MAX_BODY_CHARS = 400_000;
 export const PRUNE_EVERY = 20;
 
+type PackedEntry =
+  | readonly [number, number, number, number, 0 | 1]
+  | readonly [number, number, number, number, 0 | 1, string | null, string, string];
+
+const packEntry = (e: LeaderboardEntry): PackedEntry =>
+  e.player === null
+    ? [e.rank, e.rr, e.wins, e.tierId, e.banned ? 1 : 0]
+    : [e.rank, e.rr, e.wins, e.tierId, e.banned ? 1 : 0, e.player.puuid, e.player.name, e.player.tag];
+
+const unpackEntry = (raw: PackedEntry | LeaderboardEntry): LeaderboardEntry => {
+  if (!Array.isArray(raw)) return raw as LeaderboardEntry;
+  const [rank, rr, wins, tierId, banned, puuid, name, tag] = raw;
+  return {
+    rank,
+    player: raw.length > 5 ? { puuid: puuid ?? null, name: name!, tag: tag! } : null,
+    rr,
+    wins,
+    tierId,
+    banned: banned === 1,
+  };
+};
+
 export class Store extends Context.Service<
   Store,
   {
@@ -58,6 +80,12 @@ export class Store extends Context.Service<
         yield* sql.run("CREATE TABLE IF NOT EXISTS budget (id INTEGER PRIMARY KEY, blocked_until REAL NOT NULL)", []);
         yield* sql.run(
           "CREATE TABLE IF NOT EXISTS board_chunks (key TEXT REFERENCES cache(key) ON DELETE CASCADE, chunk INTEGER, pages TEXT NOT NULL, PRIMARY KEY(key, chunk)) WITHOUT ROWID",
+          [],
+        );
+        yield* sql.run("CREATE INDEX IF NOT EXISTS cache_stale ON cache (stale_until)", []);
+        yield* sql.run("CREATE INDEX IF NOT EXISTS cache_fetched ON cache (fetched_at DESC)", []);
+        yield* sql.run(
+          "CREATE INDEX IF NOT EXISTS cache_boards ON cache (fetched_at DESC) WHERE key GLOB '*:board/*'",
           [],
         );
         let puts = 0;
@@ -95,7 +123,9 @@ export class Store extends Context.Service<
               ])
               .pipe(
                 Effect.map(([row]) =>
-                  typeof row?.["entries"] === "string" ? (JSON.parse(row["entries"]) as LeaderboardEntry[]) : [],
+                  typeof row?.["entries"] === "string"
+                    ? (JSON.parse(row["entries"]) as Array<PackedEntry | LeaderboardEntry>).map(unpackEntry)
+                    : [],
                 ),
               ),
           put: (key, entry, now, entries) =>
@@ -116,16 +146,19 @@ export class Store extends Context.Service<
                   "DELETE FROM cache WHERE key IN (SELECT key FROM cache WHERE key GLOB '*:board/*' AND key != ? ORDER BY fetched_at DESC LIMIT -1 OFFSET ?)",
                   [key, MAX_BOARDS - 1],
                 ]);
-                const pages = [];
-                for (let i = 0; i < entries.length; i += LEADERBOARD_PAGE_SIZE)
-                  pages.push(entries.slice(i, i + LEADERBOARD_PAGE_SIZE));
-                for (let i = 0; i < pages.length; i += PAGES_PER_CHUNK) {
-                  const body = JSON.stringify(pages.slice(i, i + PAGES_PER_CHUNK));
+                const chunkSize = LEADERBOARD_PAGE_SIZE * PAGES_PER_CHUNK;
+                for (let chunk = 0, offset = 0; offset < entries.length; chunk++, offset += chunkSize) {
+                  const chunkEnd = Math.min(entries.length, offset + chunkSize);
+                  const chunkPages: PackedEntry[][] = [];
+                  for (let p = offset; p < chunkEnd; p += LEADERBOARD_PAGE_SIZE) {
+                    const pageEnd = Math.min(chunkEnd, p + LEADERBOARD_PAGE_SIZE);
+                    const pageRows: PackedEntry[] = [];
+                    for (let j = p; j < pageEnd; j++) pageRows.push(packEntry(entries[j]!));
+                    chunkPages.push(pageRows);
+                  }
+                  const body = JSON.stringify(chunkPages);
                   if (body.length > MAX_BODY_CHARS) return false;
-                  statements.push([
-                    "INSERT INTO board_chunks (key,chunk,pages) VALUES (?,?,?)",
-                    [key, i / PAGES_PER_CHUNK, body],
-                  ]);
+                  statements.push(["INSERT INTO board_chunks (key,chunk,pages) VALUES (?,?,?)", [key, chunk, body]]);
                 }
               }
               yield* sql.batch(statements);

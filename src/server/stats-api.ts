@@ -63,28 +63,29 @@ export class StatsApi extends Context.Service<
     }) => Effect.Effect<Read<LeaderboardPage>, StatsError>;
   }
 >()("valstats/StatsApi") {
+  static readonly make = <E>(call: (query: Query) => Effect.Effect<Outcome, E>) => {
+    const send = <A>(query: Query) =>
+      call(query).pipe(
+        Effect.mapError(() => new UpstreamError({ message: "stats service unavailable" })),
+        Effect.flatMap((outcome): Effect.Effect<Read<A>, StatsError> =>
+          outcome.ok ? Effect.succeed(outcome.value as Read<A>) : Effect.fail(toError(outcome.error)),
+        ),
+      );
+    return StatsApi.of({
+      profile: (query) => send(query),
+      premier: (request) => send({ kind: "premier", ...request }),
+      status: (region) => send({ kind: "status", region }),
+      account: (request) => send({ kind: "account", ...request }),
+      player: (request) => send({ kind: "player", ...request }),
+      match: (request) => send({ kind: "match", ...request }),
+      leaderboard: (request) => send({ kind: "leaderboard", ...request }),
+    });
+  };
   static readonly layer = <E, R>(call: (query: Query) => Effect.Effect<Outcome, E, R>) =>
     Layer.effect(
       StatsApi,
-      Effect.gen(function* () {
-        const context = yield* Effect.context<R>();
-        const send = <A>(query: Query) =>
-          call(query).pipe(
-            Effect.provideContext(context),
-            Effect.mapError(() => new UpstreamError({ message: "stats service unavailable" })),
-            Effect.flatMap((outcome): Effect.Effect<Read<A>, StatsError> =>
-              outcome.ok ? Effect.succeed(outcome.value as Read<A>) : Effect.fail(toError(outcome.error)),
-            ),
-          );
-        return StatsApi.of({
-          profile: (query) => send(query),
-          premier: (request) => send({ kind: "premier", ...request }),
-          status: (region) => send({ kind: "status", region }),
-          account: (request) => send({ kind: "account", ...request }),
-          player: (request) => send({ kind: "player", ...request }),
-          match: (request) => send({ kind: "match", ...request }),
-          leaderboard: (request) => send({ kind: "leaderboard", ...request }),
-        });
-      }),
+      Effect.map(Effect.context<R>(), (context) =>
+        StatsApi.make((query) => Effect.provideContext(call(query), context)),
+      ),
     );
 }

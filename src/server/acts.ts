@@ -46,4 +46,5 @@ const acts = [
 ];
 
 // Allow a day for regional rollovers before applying the archive TTL.
-export const finishedActs = (now = Date.now()) => acts.filter((act) => Date.parse(act.end) + 86_400_000 <= now);
+const indexed = acts.map((act) => ({ ...act, cutoff: Date.parse(act.end) + 86_400_000 }));
+export const finishedActs = (now = Date.now()) => indexed.filter((act) => act.cutoff <= now);

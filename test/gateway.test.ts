@@ -73,6 +73,32 @@ describe("gateway", () => {
       assert.strictEqual(state.calls, 1);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("invalidates hot leaderboard pages when a snapshot refreshes", () => {
+    const { state, layer } = env();
+    const board = { kind: "leaderboard", platform: "pc", region: "eu", page: 1 } as const;
+    const firstBody = structuredClone(sampleBody(board)) as { data: { players: Array<{ rr: number }> } };
+    const nextBody = structuredClone(firstBody);
+    nextBody.data.players[0]!.rr = 9999;
+    state.next = { ...ok, body: firstBody };
+    return Effect.gen(function* () {
+      const gateway = yield* Gateway;
+      const f1 = yield* Effect.forkChild(gateway.read(board));
+      yield* TestClock.adjust("1 second");
+      const r1 = (yield* Fiber.join(f1)).data as LeaderboardPage;
+      assert.strictEqual(r1.entries[0]?.rr, firstBody.data.players[0]!.rr);
+      // Warm hit serves from hot page cache.
+      assert.strictEqual(((yield* gateway.read(board)).data as LeaderboardPage).entries[0]?.rr, r1.entries[0]?.rr);
+      // After TTL expiry, refresh replaces cached pages.
+      state.next = { ...ok, body: nextBody };
+      yield* TestClock.adjust("11 minutes");
+      const f2 = yield* Effect.forkChild(gateway.read(board));
+      yield* TestClock.adjust("1 second");
+      const r2 = (yield* Fiber.join(f2)).data as LeaderboardPage;
+      assert.strictEqual(r2.entries[0]?.rr, 9999);
+      assert.strictEqual(state.calls, 2);
+    }).pipe(Effect.provide(layer));
+  });
   it.effect("merges identical in-flight requests and caches", () => {
     const { state, layer } = env();
     return Effect.gen(function* () {

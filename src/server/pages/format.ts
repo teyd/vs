@@ -4,8 +4,8 @@ const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeSty
 const whole = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const signed = new Intl.NumberFormat("en-US", { signDisplay: "exceptZero" });
 
-export const formatDate = (value: string | number): string => {
-  const date = new Date(value);
+export const formatDate = (value: string | number | Date): string => {
+  const date = value instanceof Date ? value : new Date(value);
   return Number.isNaN(date.getTime()) ? "unknown" : `${dateTime.format(date)} UTC`;
 };
 export const formatNumber = (value: number): string => whole.format(value);

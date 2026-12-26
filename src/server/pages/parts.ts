@@ -3,8 +3,10 @@ import type { Meta } from "../../shared/api.ts";
 import { formatDate } from "./format.ts";
 import type { Child, H } from "./layout.ts";
 
-export const time = (h: H, value: string | number) =>
-  h.time.attr("datetime", new Date(value).getTime() ? new Date(value).toISOString() : "").children(formatDate(value));
+export const time = (h: H, value: string | number) => {
+  const date = new Date(value);
+  return h.time.attr("datetime", date.getTime() ? date.toISOString() : "").children(formatDate(date));
+};
 
 export const dataNotices = (h: H, meta: Meta): ReadonlyArray<Child> => [
   meta.source === "sample" &&

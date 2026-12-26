@@ -30,10 +30,10 @@ export default class Valstats extends Cloudflare.Worker<Valstats>()(
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const visitor = request.headers["cf-connecting-ip"] ?? "local";
-        const stats = StatsApi.layer((query: Query) => objects.getByName("global").query(query, visitor));
+        const stats = StatsApi.make((query: Query) => objects.getByName("global").query(query, visitor));
         const url = new URL(request.url, "http://valstats");
         return yield* handle(request.method, url, request.headers["if-none-match"], revision).pipe(
-          Effect.provide(stats),
+          Effect.provideService(StatsApi, stats),
         );
       }),
     };
