@@ -1,12 +1,21 @@
 /** Cache persistence behind a small interface; SQLite in the Durable Object, `node:sqlite` in tests. */
 import { Context, Effect, Layer } from "effect";
 
+import type { LeaderboardEntry } from "../shared/api.ts";
+import { LEADERBOARD_PAGE_SIZE } from "./resource.ts";
+export const MAX_BOARDS = 24;
+const PAGES_PER_CHUNK = 15;
+type Statement = readonly [string, ReadonlyArray<SqlValue>];
+
 export type SqlValue = string | number;
 export type SqlRow = Readonly<Record<string, unknown>>;
 
 export class Sql extends Context.Service<
   Sql,
-  { readonly run: (query: string, bindings: ReadonlyArray<SqlValue>) => Effect.Effect<ReadonlyArray<SqlRow>> }
+  {
+    readonly batch: (statements: Statement[]) => Effect.Effect<void>;
+    readonly run: (query: string, bindings: ReadonlyArray<SqlValue>) => Effect.Effect<ReadonlyArray<SqlRow>>;
+  }
 >()("valstats/Sql") {}
 
 export interface Entry {
@@ -25,7 +34,13 @@ export class Store extends Context.Service<
   Store,
   {
     readonly get: (key: string) => Effect.Effect<Entry | undefined>;
-    readonly put: (key: string, entry: Entry, now: number) => Effect.Effect<void>;
+    readonly boardPage: (key: string, page: number) => Effect.Effect<ReadonlyArray<LeaderboardEntry>>;
+    readonly put: (
+      key: string,
+      entry: Entry,
+      now: number,
+      entries?: ReadonlyArray<LeaderboardEntry>,
+    ) => Effect.Effect<boolean>;
     /** Persisted 429 block, so an eviction does not forget a backoff. */
     readonly blockedUntil: Effect.Effect<number>;
     readonly setBlockedUntil: (until: number) => Effect.Effect<void>;
@@ -41,6 +56,10 @@ export class Store extends Context.Service<
           [],
         );
         yield* sql.run("CREATE TABLE IF NOT EXISTS budget (id INTEGER PRIMARY KEY, blocked_until REAL NOT NULL)", []);
+        yield* sql.run(
+          "CREATE TABLE IF NOT EXISTS board_chunks (key TEXT REFERENCES cache(key) ON DELETE CASCADE, chunk INTEGER, pages TEXT NOT NULL, PRIMARY KEY(key, chunk)) WITHOUT ROWID",
+          [],
+        );
         let puts = 0;
 
         const prune = (now: number) =>
@@ -67,16 +86,50 @@ export class Store extends Context.Service<
                     },
               ),
             ),
-          put: (key, entry, now) =>
+          boardPage: (key, page) =>
+            sql
+              .run("SELECT json_extract(pages, ?) AS entries FROM board_chunks WHERE key = ? AND chunk = ?", [
+                `$[${(page - 1) % PAGES_PER_CHUNK}]`,
+                key,
+                Math.floor((page - 1) / PAGES_PER_CHUNK),
+              ])
+              .pipe(
+                Effect.map(([row]) =>
+                  typeof row?.["entries"] === "string" ? (JSON.parse(row["entries"]) as LeaderboardEntry[]) : [],
+                ),
+              ),
+          put: (key, entry, now, entries) =>
             Effect.gen(function* () {
-              if (entry.body !== null && entry.body.length > MAX_BODY_CHARS) return;
+              if (entry.body !== null && entry.body.length > MAX_BODY_CHARS) return false;
               if (puts % options.pruneEvery === 0) yield* prune(now);
               puts += 1;
               // An empty string stands for "not found" and is stored as NULL.
-              yield* sql.run(
-                "INSERT OR REPLACE INTO cache (key, body, fetched_at, fresh_until, stale_until) VALUES (?, NULLIF(?, ''), ?, ?, ?)",
-                [key, entry.body ?? "", entry.fetchedAt, entry.freshUntil, entry.staleUntil],
-              );
+              const statements: Statement[] = [
+                [
+                  "INSERT OR REPLACE INTO cache (key, body, fetched_at, fresh_until, stale_until) VALUES (?, NULLIF(?, ''), ?, ?, ?)",
+                  [key, entry.body ?? "", entry.fetchedAt, entry.freshUntil, entry.staleUntil],
+                ],
+              ];
+              if (entries) {
+                // One metadata entry counts toward the global cap. Its chunks cascade on eviction or refresh.
+                statements.unshift([
+                  "DELETE FROM cache WHERE key IN (SELECT key FROM cache WHERE key GLOB '*:board/*' AND key != ? ORDER BY fetched_at DESC LIMIT -1 OFFSET ?)",
+                  [key, MAX_BOARDS - 1],
+                ]);
+                const pages = [];
+                for (let i = 0; i < entries.length; i += LEADERBOARD_PAGE_SIZE)
+                  pages.push(entries.slice(i, i + LEADERBOARD_PAGE_SIZE));
+                for (let i = 0; i < pages.length; i += PAGES_PER_CHUNK) {
+                  const body = JSON.stringify(pages.slice(i, i + PAGES_PER_CHUNK));
+                  if (body.length > MAX_BODY_CHARS) return false;
+                  statements.push([
+                    "INSERT INTO board_chunks (key,chunk,pages) VALUES (?,?,?)",
+                    [key, i / PAGES_PER_CHUNK, body],
+                  ]);
+                }
+              }
+              yield* sql.batch(statements);
+              return true;
             }),
           blockedUntil: sql
             .run("SELECT blocked_until FROM budget WHERE id = 0", [])

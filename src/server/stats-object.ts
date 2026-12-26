@@ -21,6 +21,12 @@ export class StatsObject extends Cloudflare.DurableObject<StatsObject>()(
       const sql = Layer.succeed(
         Sql,
         Sql.of({
+          batch: (statements) =>
+            Effect.sync(() =>
+              state.raw.storage.transactionSync(() => {
+                for (const [query, args] of statements) state.raw.storage.sql.exec(query, ...args);
+              }),
+            ),
           run: (query, bindings) =>
             Effect.sync(() => state.raw.storage.sql.exec(query, ...bindings).toArray() as ReadonlyArray<SqlRow>),
         }),

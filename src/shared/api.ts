@@ -71,7 +71,10 @@ export interface Read<A> {
   readonly meta: Meta;
 }
 
+export const isPuuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+
 export interface Account {
+  readonly platforms: readonly Platform[];
   readonly puuid: string;
   readonly region: string;
   readonly name: string;
@@ -181,6 +184,7 @@ export interface MatchSummary
 export type OverviewSection = "rank" | "history" | "storedHistory" | "matches";
 
 export interface PlayerOverview {
+  readonly platform: Platform;
   readonly mode: Mode;
   readonly account: Account;
   /** null when the section could not be loaded; see `unavailable`. */
@@ -209,16 +213,24 @@ export interface LeaderboardPage {
 }
 
 export type Query =
+  | { readonly kind: "mastery" | "accolades"; readonly puuid: string; readonly platform?: string }
+  | { readonly kind: "premier"; readonly region: string; readonly name: string; readonly tag: string }
+  | { readonly kind: "status"; readonly region: string }
+  | { readonly kind: "account"; readonly name: string; readonly tag: string }
   | {
       readonly kind: "player";
       readonly mode?: string;
-      readonly region: string;
-      readonly name: string;
-      readonly tag: string;
+      readonly puuid: string;
       readonly platform?: string;
     }
   | { readonly kind: "match"; readonly region: string; readonly matchId: string }
-  | { readonly kind: "leaderboard"; readonly region: string; readonly page: number; readonly platform?: string };
+  | {
+      readonly kind: "leaderboard";
+      readonly region: string;
+      readonly page: number;
+      readonly act?: string;
+      readonly platform?: string;
+    };
 
 export type Outcome<A = unknown> =
   | { readonly ok: true; readonly value: Read<A> }

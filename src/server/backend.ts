@@ -1,8 +1,10 @@
 /** What the Durable Object answers: validate, rate-limit the visitor, read through the gateway. */
-import { Clock, Effect, Result } from "effect";
+import { Clock, Effect, Option, Result } from "effect";
 import {
   type ErrorBody,
   InvalidRequest,
+  isPuuid,
+  UpstreamError,
   isRiotName,
   isRiotTag,
   type MatchSummary,
@@ -23,11 +25,13 @@ import {
   type StatsError,
   type Account,
 } from "../shared/api.ts";
+import type { Team, Premier, Profile, ServiceStatus } from "./features.ts";
 import { Gateway } from "./gateway.ts";
 import { makeVisitorLimiter } from "./limiter.ts";
-import type { Resource } from "./resource.ts";
+import { finishedActs } from "./acts.ts";
+import { BOARD_SIZE, LEADERBOARD_PAGE_SIZE, type Resource } from "./resource.ts";
 
-export const MAX_LEADERBOARD_PAGE = 200;
+export const MAX_LEADERBOARD_PAGE = BOARD_SIZE / LEADERBOARD_PAGE_SIZE;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -53,20 +57,38 @@ const platformOf = (value: string = "pc"): Effect.Effect<Platform, InvalidReques
     ? Effect.succeed(value as Platform)
     : invalid("unknown platform");
 
+const combined = (a: Read<unknown>, b: Read<unknown>) => ({
+  source: a.meta.source,
+  stale: a.meta.stale || b.meta.stale,
+  fetchedAt: Math.min(a.meta.fetchedAt, b.meta.fetchedAt),
+});
+
 export const makeBackend = Effect.gen(function* () {
   const gateway = yield* Gateway;
   const visitors = makeVisitorLimiter();
   const read = <A>(resource: Resource) => gateway.read(resource) as Effect.Effect<Read<A>, StatsError>;
 
+  const playerAccount = (query: { puuid: string; platform?: string }) =>
+    Effect.gen(function* () {
+      if (!isPuuid(query.puuid)) return yield* invalid("invalid player ID");
+      const requested = query.platform === undefined ? undefined : yield* platformOf(query.platform);
+      const puuid = query.puuid.toLowerCase();
+      const account = yield* read<Account>({ kind: "accountByPuuid", puuid });
+      const region = yield* regionOf(account.data.region).pipe(
+        Effect.mapError(() => new UpstreamError({ message: "Account region is missing or unsupported." })),
+      );
+      const platform = requested ?? account.data.platforms[0];
+      if (!platform)
+        return yield* Effect.fail(new UpstreamError({ message: "Account platform is missing or unsupported." }));
+      if (!account.data.platforms.includes(platform)) return yield* invalid("platform unavailable for this account");
+      return { account, player: { region, platform, puuid } };
+    });
   const overview = (query: Extract<Query, { kind: "player" }>) =>
     Effect.gen(function* () {
-      const region = yield* regionOf(query.region);
-      const platform = yield* platformOf(query.platform);
-      const { name, tag, mode = "competitive" } = query;
+      const { mode = "competitive" } = query;
       if (!Object.hasOwn(MODES, mode)) return yield* invalid("unknown mode");
-      if (!isRiotName(name) || !isRiotTag(tag)) return yield* invalid("invalid Riot ID");
-      const account = yield* read<Account>({ kind: "account", name, tag });
-      const player = { region, platform, name, tag };
+      const { account, player } = yield* playerAccount(query);
+      const { platform } = player;
       const [rank, history, stored, matches] = yield* Effect.all(
         [
           Effect.result(read<Rank>({ kind: "mmr", ...player })),
@@ -96,6 +118,7 @@ export const makeBackend = Effect.gen(function* () {
       const ratings = new Map([...(archive ?? []), ...(recent ?? [])].map((r) => [r.matchId, r]));
       const data: PlayerOverview = {
         account: account.data,
+        platform,
         rank: section("rank", rank),
         mode: mode as Mode,
         history: recent || archive ? [...ratings.values()] : null,
@@ -114,6 +137,60 @@ export const makeBackend = Effect.gen(function* () {
 
   const answer = (query: Query): Effect.Effect<Read<unknown>, StatsError> => {
     switch (query.kind) {
+      case "mastery":
+      case "accolades":
+        return Effect.gen(function* () {
+          const { account, player } = yield* playerAccount(query);
+          const { name, tag } = account.data;
+          if (!isRiotName(name) || !isRiotTag(tag)) return yield* invalid("account name or tag unavailable");
+          const base = { account: account.data, platform: player.platform };
+          const resource = { ...player, name, tag };
+          if (query.kind === "mastery") {
+            const agents = yield* read<Extract<Profile, { kind: "mastery" }>["agents"]>({
+              kind: "mastery",
+              ...resource,
+            });
+            return { data: { ...base, kind: query.kind, agents: agents.data }, meta: combined(account, agents) };
+          }
+          const awards = yield* read<Extract<Profile, { kind: "accolades" }>["awards"]>({
+            kind: "accolades",
+            ...resource,
+          });
+          return { data: { ...base, kind: query.kind, awards: awards.data }, meta: combined(account, awards) };
+        });
+      case "premier":
+        return Effect.gen(function* () {
+          const region = yield* regionOf(query.region);
+          if (!isRiotName(query.name) || !isRiotTag(query.tag)) return yield* invalid("invalid team name or tag");
+          const team = yield* read<Team>({ ...query, region });
+          if (!UUID.test(team.data.id)) return yield* Effect.fail(new UpstreamError({ message: "Invalid team ID" }));
+          const history = yield* Effect.option(read<Premier["history"]>({ kind: "premierHistory", id: team.data.id }));
+          const games = Option.getOrNull(history);
+          return {
+            data: { team: team.data, history: games?.data ?? null },
+            meta: games ? combined(team, games) : team.meta,
+          };
+        });
+      case "status":
+        return Effect.gen(function* () {
+          const region = yield* regionOf(query.region);
+          const [a, b] = yield* Effect.all(
+            [
+              Effect.result(read<ServiceStatus["reports"]>({ kind: "status", region })),
+              Effect.result(read<ServiceStatus["queues"]>({ kind: "queues", region })),
+            ],
+            { concurrency: "unbounded" },
+          );
+          if (Result.isFailure(a) && Result.isFailure(b)) return yield* Effect.fail(a.failure);
+          const reports = Result.getOrNull(a),
+            queues = Result.getOrNull(b);
+          return {
+            data: { reports: reports?.data ?? null, queues: queues?.data ?? null },
+            meta: reports && queues ? combined(reports, queues) : (reports ?? queues)!.meta,
+          };
+        });
+      case "account":
+        return isRiotName(query.name) && isRiotTag(query.tag) ? read<Account>(query) : invalid("invalid Riot ID");
       case "player":
         return overview(query);
       case "match":
@@ -128,7 +205,10 @@ export const makeBackend = Effect.gen(function* () {
           const platform = yield* platformOf(query.platform);
           const { page } = query;
           if (!Number.isInteger(page) || page < 1 || page > MAX_LEADERBOARD_PAGE) return yield* invalid("invalid page");
-          return yield* read({ kind: "leaderboard", region, platform, page });
+          if (platform !== "pc") return yield* invalid("console leaderboard unavailable");
+          const act = query.act;
+          if (act !== undefined && !finishedActs().some((a) => a.id === act)) return yield* invalid("unknown act");
+          return yield* read({ kind: "leaderboard", region, platform, page, ...(act ? { act } : {}) });
         });
     }
   };

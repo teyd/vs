@@ -1,5 +1,6 @@
 /** Decodes only the HenrikDev fields the pages need and maps them to the shared views. */
 import { Result, Schema } from "effect";
+import { isPuuid, PLATFORMS } from "../shared/api.ts";
 import type {
   Account,
   LeaderboardPage,
@@ -10,8 +11,18 @@ import type {
   Rank,
   RankHistoryEntry,
 } from "../shared/api.ts";
-import { LEADERBOARD_PAGE_SIZE, type Resource } from "./resource.ts";
+import { BOARD_SIZE, LEADERBOARD_PAGE_SIZE, type Resource } from "./resource.ts";
 
+import {
+  MasteryBody,
+  AccoladesBody,
+  personalAwards,
+  TeamBody,
+  TeamHistoryBody,
+  StatusBody,
+  QueuesBody,
+  notices,
+} from "./features.ts";
 const S = Schema.String;
 const N = Schema.Finite;
 const B = Schema.Boolean;
@@ -24,7 +35,8 @@ const Named = Schema.Struct({ name: S });
 const AccountBody = Schema.Struct({
   data: Schema.Struct({
     puuid: S,
-    region: S,
+    region: maybe(S),
+    platforms: maybe(Schema.Array(S)),
     name: S,
     tag: S,
     account_level: N,
@@ -69,7 +81,7 @@ const HistoryBody = Schema.Struct({
 
 const StoredHistoryBody = Schema.Struct({ data: HistoryBody.fields.data.fields.history });
 const Player = Schema.Struct({
-  puuid: S,
+  puuid: maybe(S),
   name: S,
   tag: S,
   team_id: S,
@@ -169,8 +181,9 @@ const LeaderboardBody = Schema.Struct({
 });
 
 const account = ({ data }: typeof AccountBody.Type): Account => ({
-  puuid: data.puuid,
-  region: data.region,
+  puuid: data.puuid.toLowerCase(),
+  region: data.region?.toLowerCase() ?? "",
+  platforms: PLATFORMS.filter((platform) => data.platforms?.some((value) => value.toLowerCase() === platform)),
   name: data.name,
   tag: data.tag,
   level: data.account_level,
@@ -219,7 +232,7 @@ const matchPlayer = (p: typeof Player.Type): MatchPlayer => {
   const hidden = isHidden(p);
   const { damage, ...stats } = p.stats;
   return {
-    puuid: hidden ? null : p.puuid,
+    puuid: hidden ? null : (p.puuid ?? null),
     name: hidden ? null : p.name,
     tag: hidden ? null : p.tag,
     teamId: p.team_id,
@@ -254,7 +267,7 @@ const detail = ({ data }: typeof MatchBody.Type): MatchDetail => {
     ...info(data),
     players: data.players.map((p) => ({
       ...matchPlayer(p),
-      rounds: totals && (totals.get(p.puuid) ?? { firstBloods: 0, multiKills: 0 }),
+      rounds: totals && (totals.get(p.puuid ?? "") ?? { firstBloods: 0, multiKills: 0 }),
     })),
     rounds: data.rounds.map((r) => ({
       number: r.id + 1,
@@ -285,11 +298,11 @@ const summaries = ({ data }: typeof MatchListBody.Type): Array<MatchSummary> =>
 const leaderboard = ({ data, results }: typeof LeaderboardBody.Type, page: number): LeaderboardPage => ({
   page,
   pageSize: LEADERBOARD_PAGE_SIZE,
-  total: results.total,
+  total: Math.min(results.total, data.players.length, BOARD_SIZE),
   updatedAt: data.updated_at,
-  entries: data.players.map((p) => ({
+  entries: data.players.slice(0, BOARD_SIZE).map((p) => ({
     rank: p.leaderboard_rank,
-    player: p.is_anonymized ? null : { puuid: p.puuid ?? null, name: p.name, tag: p.tag },
+    player: p.is_anonymized || !p.name || !p.tag ? null : { puuid: p.puuid ?? null, name: p.name, tag: p.tag },
     rr: p.rr,
     wins: p.wins,
     tierId: p.tier,
@@ -314,8 +327,34 @@ const paths = (message: string): string =>
 /** A failure means the upstream answered with a shape we do not understand; it names the fields. */
 export const decodeResource = (resource: Resource, body: unknown): Result.Result<unknown, string> => {
   switch (resource.kind) {
+    case "mastery":
+      return Result.flatMap(using(MasteryBody, (b) => b.data)(body), (d) =>
+        d.account.puuid.toLowerCase() === resource.puuid ? Result.succeed(d.agents) : Result.fail("at account.puuid"),
+      );
+    case "accolades":
+      return Result.flatMap(using(AccoladesBody, (b) => b.data)(body), (d) =>
+        d.account.puuid.toLowerCase() === resource.puuid
+          ? Result.succeed(personalAwards(d, resource.puuid))
+          : Result.fail("at account.puuid"),
+      );
+    case "premier":
+      return using(TeamBody, (b) => b.data)(body);
+    case "premierHistory":
+      return using(TeamHistoryBody, (b) => b.data)(body);
+    case "status":
+      return using(StatusBody, ({ data }) => ({
+        incidents: notices(data.incidents),
+        maintenances: notices(data.maintenances),
+      }))(body);
+    case "queues":
+      return using(QueuesBody, (b) => b.data)(body);
     case "account":
-      return using(AccountBody, account)(body);
+    case "accountByPuuid":
+      return Result.flatMap(using(AccountBody, account)(body), (value) =>
+        isPuuid(value.puuid) && (resource.kind === "account" || value.puuid === resource.puuid)
+          ? Result.succeed(value)
+          : Result.fail('at ["data"]["puuid"]'),
+      );
     case "mmr":
       return using(MmrBody, rank)(body);
     case "storedHistory":

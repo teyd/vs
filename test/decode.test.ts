@@ -1,14 +1,21 @@
 import { Result } from "effect";
 import { describe, expect, it } from "vitest";
 import { decodeResource } from "../src/server/decode.ts";
-import { sampleBody, sampleMatchId } from "../src/server/fixtures.ts";
+import { samplePuuid, sampleBody, sampleMatchId } from "../src/server/fixtures.ts";
 import { type Resource, upstreamPath } from "../src/server/resource.ts";
 import { isRiotName } from "../src/shared/api.ts";
 
-const player = { region: "eu", platform: "pc", name: "SampleFox", tag: "DEMO" } as const;
+const player = { region: "eu", platform: "pc", puuid: samplePuuid(0) } as const;
 const decode = <A>(resource: Resource) => Result.getOrThrow(decodeResource(resource, sampleBody(resource))) as A;
 
 describe("decode", () => {
+  it("rejects malformed or mismatched account IDs", () => {
+    const r = { kind: "accountByPuuid", puuid: samplePuuid(0) } as const;
+    expect(upstreamPath(r)).toBe(`/v2/by-puuid/account/${r.puuid}`);
+    const { data } = sampleBody(r) as { data: object };
+    for (const puuid of ["../match", samplePuuid(1)])
+      expect(Result.isFailure(decodeResource(r, { data: { ...data, puuid } }))).toBe(true);
+  });
   it("uses the updated tier for RR history and the match tier for the scoreboard", () => {
     const history = { kind: "history", ...player } as const;
     const match = { kind: "match", region: "eu", matchId: sampleMatchId(0) } as const;
@@ -70,8 +77,8 @@ describe("decode", () => {
   });
 
   it("requests only the selected queue and orients scores to the player", () => {
-    const r = { kind: "matches", ...player, name: "SampleOwl", mode: "hurm" } as const;
-    expect(upstreamPath(r)).toBe("/v1/stored-matches/eu/SampleOwl/DEMO?mode=hurm&size=20");
+    const r = { kind: "matches", ...player, puuid: samplePuuid(1), mode: "hurm" } as const;
+    expect(upstreamPath(r)).toBe(`/v1/by-puuid/stored-matches/eu/${samplePuuid(1)}?mode=hurm&size=20`);
     expect(decode<unknown[]>(r)[0]).toMatchObject({ score: [11, 13], agent: "Sova" });
   });
   it("rejects dot segments as names", () => {
@@ -101,4 +108,29 @@ it("counts the earliest enemy kill and one multikill per round, including hidden
   const result = Result.getOrThrow(decodeResource(r, { data: { ...data, kills } })) as { players: unknown[] };
   expect(result.players[0]).toMatchObject({ rounds: { firstBloods: 1, multiKills: 0 } });
   expect(result.players[9]).toMatchObject({ puuid: null, rounds: { firstBloods: 1, multiKills: 1 } });
+});
+
+it("keeps only the requested player's accolades, including unnamed awards", () => {
+  const resource = { ...player, kind: "accolades", name: "SampleFox", tag: "DEMO" } as const;
+  const data = {
+    account: { puuid: player.puuid },
+    summary: { all_time: [], seasons: [] },
+    matches: [
+      {
+        match_id: "1",
+        started_at: "2026-03-01",
+        players: [
+          { puuid: samplePuuid(1), accolades: [{ id: "other" }] },
+          { puuid: player.puuid, accolades: [{ id: "own", type: null, value: 7 }] },
+        ],
+      },
+    ],
+  };
+  expect(Result.getOrThrow(decodeResource(resource, { data }))).toEqual({
+    summary: data.summary,
+    matches: [{ id: "1", date: "2026-03-01", awards: [{ id: "own", type: null, value: 7 }] }],
+  });
+  expect(Result.isFailure(decodeResource(resource, { data: { ...data, account: { puuid: samplePuuid(1) } } }))).toBe(
+    true,
+  );
 });

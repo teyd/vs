@@ -1,3 +1,4 @@
+import { profileNav } from "./profile.ts";
 import { actChart, actRate, ratingChart } from "./charts.ts";
 import { MODES, type Mode } from "../../shared/api.ts";
 import type {
@@ -11,7 +12,7 @@ import type {
 } from "../../shared/api.ts";
 import { percent, playerPath, formatChange, formatNumber, matchPath, PLATFORM_NAMES, REGION_NAMES } from "./format.ts";
 import { type Child, type H, NO_STORE, type Page, CACHE_LIVE } from "./layout.ts";
-import { dataNotices, riotName, table, time } from "./parts.ts";
+import { switcher, dataNotices, riotName, table, time } from "./parts.ts";
 import { sectionMessage } from "./status.ts";
 
 const change = (h: H, value: number) =>
@@ -36,11 +37,20 @@ const actName = (code: string) =>
   code.replace(/^e(\d+)a(\d+)$/i, "Episode $1, Act $2").replace(/^v(\d+)a(\d+)$/i, "V$1, Act $2");
 
 const order = new Intl.Collator("en", { numeric: true });
+export const actTotal = (seasons: Rank["seasons"]) => {
+  const played = seasons.filter((s) => actRate(s) !== null);
+  if (!played.length) return "";
+  const games = played.reduce((sum, s) => sum + s.games, 0);
+  const wins = played.reduce((sum, s) => sum + s.wins, 0);
+  return `Total: ${formatNumber(games)} competitive game${games === 1 ? "" : "s"}, ${formatNumber(wins)} win${wins === 1 ? "" : "s"} (${percent(wins, games)}), ${played.length} act${played.length === 1 ? "" : "s"}`;
+};
 const acts = (h: H, rank: Rank) => {
   const seasons = rank.seasons.toSorted((a, b) => order.compare(b.season, a.season));
+  const total = actTotal(seasons);
   return seasons.length === 0
     ? h.p("No acts recorded.")
     : h.div.children([
+        total !== "" && h.p(total),
         table(h, {
           label: "Act history",
           columns: [["Act"], ["Rank"], ["Wins", "n"], ["Games", "n"], ["Win %", "n"]],
@@ -101,7 +111,7 @@ const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOv
       list.map((id) =>
         h.li.key(id).children(
           h.a
-            .attr("href", playerPath(region, account.name, account.tag, platform, id))
+            .attr("href", playerPath(account.puuid, platform, id))
             .attr("aria-current", mode === id ? "page" : "false")
             .children(MODES[id]),
         ),
@@ -168,8 +178,9 @@ const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOv
     ranked && ratingChart(h, rows),
   ]);
 };
-export const playerPage = (region: string, platform: Platform, { data, meta }: Read<PlayerOverview>): Page => {
-  const { account } = data;
+export const playerPage = ({ data, meta }: Read<PlayerOverview>): Page => {
+  const { account, platform } = data;
+  const { region, platforms } = account;
   const riotId = `${account.name}#${account.tag}`;
   const section = <A>(h: H, id: OverviewSection, title: string, value: A | null, show: (value: A) => Child) => {
     const failed = data.unavailable.find((entry) => entry.section === id);
@@ -189,7 +200,19 @@ export const playerPage = (region: string, platform: Platform, { data, meta }: R
     cacheControl: meta.stale || data.unavailable.length > 0 ? NO_STORE : CACHE_LIVE,
     body: (h) => [
       h.h1.children([riotName(h, account.name), h.span.attr("translate", "no").children(`#${account.tag}`)]),
-      h.p(`Level ${account.level}, ${REGION_NAMES[region] ?? region}, ${PLATFORM_NAMES[platform]}`),
+      h.p(
+        `Level ${account.level}, ${REGION_NAMES[region] ?? region}${platforms.length === 1 ? `, ${PLATFORM_NAMES[platform]}` : ""}`,
+      ),
+      profileNav(h, account.puuid, platform),
+      platforms.length === 2 &&
+        switcher(
+          h,
+          "Platform",
+          platforms,
+          platform,
+          (value) => PLATFORM_NAMES[value],
+          (value) => playerPath(account.puuid, value, data.mode),
+        ),
       ...dataNotices(h, meta),
       section(h, "rank", "Rank", data.rank, (rank) => rankSection(h, rank)),
       matchesSection(h, region, platform, data),

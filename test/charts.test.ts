@@ -1,3 +1,4 @@
+import { samplePuuid } from "../src/server/fixtures.ts";
 import { reason, roundGroups } from "../src/server/pages/rounds.ts";
 import { describe, expect, it } from "vitest";
 import { actRate, band, geometry, leadWidth, leads, ratingSamples } from "../src/server/pages/charts.ts";
@@ -29,8 +30,8 @@ describe("ranked history", () => {
     ]);
   });
   it("separates stored ratings by platform", () => {
-    const r = { kind: "storedHistory", region: "eu", platform: "console", name: "SampleFox", tag: "DEMO" } as const;
-    expect(upstreamPath(r)).toBe("/v2/stored-mmr-history/eu/console/SampleFox/DEMO?size=20");
+    const r = { kind: "storedHistory", region: "eu", platform: "console", puuid: samplePuuid(0) } as const;
+    expect(upstreamPath(r)).toBe(`/v2/by-puuid/stored-mmr-history/eu/console/${samplePuuid(0)}?size=20`);
     expect(cacheKey(r)).not.toBe(cacheKey({ ...r, platform: "pc" }));
   });
 });

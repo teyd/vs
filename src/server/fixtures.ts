@@ -8,6 +8,7 @@ export const SAMPLE_PLAYERS = [
 ] as const;
 
 const uuid = (kind: number, n: number) => `00000000-0000-4000-800${kind}-${String(n).padStart(12, "0")}`;
+export const samplePuuid = (i: number) => uuid(0, i);
 export const sampleMatchId = (n: number) => uuid(1, n);
 
 const ROSTER = [
@@ -108,6 +109,7 @@ const games = (mode: Mode) =>
 const account = (i: number) => ({
   puuid: uuid(0, i),
   region: "eu",
+  platforms: i === 0 ? ["CONSOLE", "PC"] : ["CONSOLE"],
   name: ROSTER[i],
   tag: "DEMO",
   account_level: 100 + i,
@@ -153,13 +155,12 @@ const rankHistory = {
   })),
 };
 
-const leaderboard = (page: number) => {
-  const first = (page - 1) * 100 + 1;
+const leaderboard = () => {
   return {
     data: {
       updated_at: day(0),
-      players: Array.from({ length: page <= 2 ? 100 : 0 }, (_, i) => {
-        const rank = first + i;
+      players: Array.from({ length: 200 }, (_, i) => {
+        const rank = 1 + i;
         const anonymized = rank % 9 === 0;
         return {
           leaderboard_rank: rank,
@@ -185,17 +186,67 @@ const playerIndex = (name: string, tag: string) =>
 
 /** The sample response body, or undefined for "not found". */
 export const sampleBody = (resource: Resource): unknown => {
-  if (resource.kind === "leaderboard") return leaderboard(resource.page);
+  if (resource.kind === "status") return { data: { incidents: [], maintenances: [] } };
+  if (resource.kind === "queues")
+    return {
+      data: [
+        {
+          mode: "Competitive",
+          mode_id: "competitive",
+          enabled: true,
+          ranked: true,
+          party_size: { min: 1, max: 5, invalid: [4] },
+          maps: [],
+        },
+      ],
+    };
+  if (resource.kind === "premier")
+    return resource.name === "Sample"
+      ? {
+          data: {
+            id: uuid(2, 1),
+            name: "Sample",
+            tag: "DEMO",
+            ranked: false,
+            enrolled: false,
+            member: [{ puuid: samplePuuid(0), ...SAMPLE_PLAYERS[0] }],
+          },
+        }
+      : undefined;
+  if (resource.kind === "premierHistory")
+    return {
+      data: {
+        league_matches: [{ id: sampleMatchId(1), started_at: "2026-03-01", points_before: 0, points_after: 100 }],
+        tournament_matches: [],
+      },
+    };
+  if (resource.kind === "leaderboard") return leaderboard();
   if (resource.kind === "match") {
     const mode = modes[Math.floor(Number(resource.matchId.slice(-12)) / 10)];
     const found = mode && games(mode).find((m) => m.metadata.match_id === resource.matchId.toLowerCase());
     return found && { data: found };
   }
-  const index = playerIndex(resource.name, resource.tag);
+  const index =
+    resource.kind === "account"
+      ? playerIndex(resource.name, resource.tag)
+      : SAMPLE_PLAYERS.findIndex((_, i) => samplePuuid(i) === resource.puuid);
   if (index < 0) return undefined;
   switch (resource.kind) {
+    case "accountByPuuid":
     case "account":
       return { data: account(index) };
+    case "mastery":
+      return {
+        data: { account: account(index), agents: [{ agent: { name: "Sage" }, tracks: [{ level: 3, name: null }] }] },
+      };
+    case "accolades":
+      return {
+        data: {
+          account: account(index),
+          summary: { all_time: [{ id: "1", type: "kills", count: 3, best_value: 22 }], seasons: [] },
+          matches: [],
+        },
+      };
     case "mmr":
       return { data: mmr };
     case "storedHistory":

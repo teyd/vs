@@ -52,3 +52,17 @@ describe("visitor limiter", () => {
     expect(limiter.hit("a", 1000)).toBe(0);
   });
 });
+
+it("ignores replayed quota headers and charges multi-unit calls locally", () => {
+  const foreign = { "x-ratelimit-limit": "1", "x-ratelimit-remaining": "0", "x-ratelimit-reset": "600" };
+  for (const cache of [{ "x-cache-status": "HIT" }, { "cf-cache-status": "hit" }, { age: "20" }]) {
+    const headers = readHeaders({ ...foreign, ...cache }, 0);
+    expect(headers).toEqual({});
+    expect(observe(take(initial(30, 0), 0, 2).budget, 0, headers, false, 30)).toMatchObject({
+      capacity: 30,
+      tokens: 28,
+      blockedUntil: 0,
+    });
+  }
+  expect(take(take(initial(3, 0), 0, 2).budget, 0, 2)).toMatchObject({ granted: false, retryAfterMs: 20000 });
+});

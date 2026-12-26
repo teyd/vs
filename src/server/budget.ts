@@ -41,15 +41,19 @@ export type Take =
   | { readonly granted: true; readonly budget: Budget }
   | { readonly granted: false; readonly budget: Budget; readonly retryAfterMs: number };
 
-export const take = (budget: Budget, now: number): Take => {
+export const take = (budget: Budget, now: number, cost = 1): Take => {
   const next = refill(budget, now);
   if (now < next.blockedUntil) {
     return { granted: false, budget: next, retryAfterMs: next.blockedUntil - now };
   }
-  if (next.tokens < 1) {
-    return { granted: false, budget: next, retryAfterMs: Math.ceil(((1 - next.tokens) * WINDOW_MS) / next.capacity) };
+  if (next.tokens < cost) {
+    return {
+      granted: false,
+      budget: next,
+      retryAfterMs: Math.ceil(((cost - next.tokens) * WINDOW_MS) / next.capacity),
+    };
   }
-  return { granted: true, budget: { ...next, tokens: next.tokens - 1 } };
+  return { granted: true, budget: { ...next, tokens: next.tokens - cost } };
 };
 
 /** Folds an upstream answer back into the bucket. `configured` caps what the headers may raise the budget to. */
@@ -88,6 +92,13 @@ const toNumber = (value: string | undefined): number | undefined => {
 
 /** Header names are lower-cased. Reset and Retry-After are seconds; a huge reset is read as an epoch timestamp. */
 export const readHeaders = (headers: Readonly<Record<string, string | undefined>>, now: number): RateHeaders => {
+  // Cached HenrikDev responses can replay a different caller’s quota.
+  if (
+    headers["x-cache-status"]?.trim().toUpperCase() === "HIT" ||
+    headers["cf-cache-status"]?.toUpperCase() === "HIT" ||
+    Number(headers.age) > 0
+  )
+    return {};
   const limit = toNumber(headers["x-ratelimit-limit"]);
   const remaining = toNumber(headers["x-ratelimit-remaining"]);
   const reset = toNumber(headers["x-ratelimit-reset"]);

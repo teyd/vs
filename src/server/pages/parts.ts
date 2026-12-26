@@ -48,3 +48,24 @@ export const table = (
 
 /** A player-chosen string: never translated, and isolated so it cannot reorder the text around it. */
 export const riotName = (h: H, name: string) => h.bdi.attr("translate", "no").children(name);
+
+export const switcher = <A extends string>(
+  h: H,
+  label: string,
+  values: ReadonlyArray<A>,
+  current: A,
+  text: (value: A) => string,
+  href: (value: A) => string,
+) =>
+  h.nav.attr("aria-label", label).children(
+    h.ul.children(
+      values.map((value) =>
+        h.li.key(value).children(
+          h.a
+            .attr("href", href(value))
+            .attr("aria-current", value === current ? "page" : undefined)
+            .children(text(value)),
+        ),
+      ),
+    ),
+  );

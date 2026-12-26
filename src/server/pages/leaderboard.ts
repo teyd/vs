@@ -1,38 +1,19 @@
+import { finishedActs } from "../acts.ts";
+import { BOARD_SIZE } from "../resource.ts";
 import { type LeaderboardPage, type Platform, PLATFORMS, type Read, REGIONS } from "../../shared/api.ts";
 import { MAX_LEADERBOARD_PAGE } from "../backend.ts";
-import { formatNumber, leaderboardPath, PLATFORM_NAMES, playerPath, REGION_NAMES, tierName } from "./format.ts";
+import { formatNumber, leaderboardPath, PLATFORM_NAMES, playerLink, REGION_NAMES, tierName } from "./format.ts";
 import { CACHE_STATIC, type H, NO_STORE, type Page, CACHE_LIVE } from "./layout.ts";
-import { dataNotices, riotName, table, time } from "./parts.ts";
+import { switcher, dataNotices, riotName, table, time } from "./parts.ts";
 
-const switcher = <A extends string>(
-  h: H,
-  label: string,
-  values: ReadonlyArray<A>,
-  current: A,
-  text: (value: A) => string,
-  href: (value: A) => string,
-) =>
-  h.nav.attr("aria-label", label).children(
-    h.ul.children(
-      values.map((value) =>
-        h.li.key(value).children(
-          h.a
-            .attr("href", href(value))
-            .attr("aria-current", value === current ? "page" : undefined)
-            .children(text(value)),
-        ),
-      ),
-    ),
-  );
-
-const switchers = (h: H, region: string, platform: Platform) => [
+const switchers = (h: H, region: string, platform: Platform, act?: string) => [
   switcher(
     h,
     "Region",
     REGIONS,
     region as (typeof REGIONS)[number],
     (r) => REGION_NAMES[r] ?? r,
-    (r) => leaderboardPath(r, platform),
+    (r) => leaderboardPath(r, platform, 1, act),
   ),
   switcher(
     h,
@@ -64,17 +45,66 @@ export const consoleLeaderboardPage = (region: string): Page => {
   };
 };
 
-export const leaderboardPage = (region: string, platform: Platform, { data, meta }: Read<LeaderboardPage>): Page => {
+export const leaderboardPage = (
+  region: string,
+  platform: Platform,
+  { data, meta }: Read<LeaderboardPage>,
+  act?: string,
+  position?: number,
+): Page => {
   const name = REGION_NAMES[region] ?? region;
+  const missing = position !== undefined && !data.entries.some((e) => e.rank === position);
   const pages = Math.min(MAX_LEADERBOARD_PAGE, Math.max(1, Math.ceil(data.total / Math.max(1, data.pageSize))));
   return {
-    status: 200,
+    status: missing ? 400 : 200,
     title: `${name} leaderboard, page ${data.page}`,
     description: `Valorant ${PLATFORM_NAMES[platform]} leaderboard for ${name}.`,
-    cacheControl: meta.stale ? NO_STORE : CACHE_LIVE,
+    cacheControl: missing || meta.stale ? NO_STORE : CACHE_LIVE,
     body: (h) => [
       h.h1(`${name} leaderboard`),
-      ...switchers(h, region, platform),
+      ...switchers(h, region, platform, act),
+      h.form
+        .class("board")
+        .attr("method", "get")
+        .attr("action", `/leaderboard/${region}#position`)
+        .children([
+          h.label.children([
+            "Act ",
+            h.select.attr("name", "act").children([
+              h.option.attr("value", "").children("Current"),
+              ...finishedActs().map(({ label, id }) =>
+                h.option
+                  .key(id)
+                  .attr("value", id)
+                  .attr("selected", id === act ? "" : undefined)
+                  .children(label),
+              ),
+            ]),
+          ]),
+          h.label.children([
+            "Position ",
+            h.input
+              .attr("type", "number")
+              .attr("name", "position")
+              .attr("min", "1")
+              .attr("max", String(BOARD_SIZE))
+              .attr("inputmode", "numeric")
+              .attr("autocomplete", "off")
+              .attr("aria-describedby", missing ? "position" : undefined)
+              .attr("aria-invalid", missing ? "true" : undefined)
+              .value(position === undefined ? "" : String(position)),
+          ]),
+          h.button.attr("type", "submit").children("Show"),
+        ]),
+      missing &&
+        h.p
+          .attr("id", "position")
+          .class("loss")
+          .children(
+            data.total
+              ? `Choose a position from 1 to ${formatNumber(data.total)}.`
+              : "No positions available for this act.",
+          ),
       ...dataNotices(h, meta),
       h.p.children([`${formatNumber(data.total)} players. Updated `, time(h, data.updatedAt), "."]),
       data.entries.length === 0
@@ -85,13 +115,15 @@ export const leaderboardPage = (region: string, platform: Platform, { data, meta
             rows: data.entries.map((entry) =>
               h.tr
                 .key(String(entry.rank))
+                .attr("id", entry.rank === position ? "position" : undefined)
+                .attr("aria-current", entry.rank === position ? "true" : undefined)
                 .children([
                   h.td.class("n").children(String(entry.rank)),
                   h.td.children([
                     entry.player === null
                       ? "Hidden player"
                       : h.a
-                          .attr("href", playerPath(region, entry.player.name, entry.player.tag, platform))
+                          .attr("href", playerLink(entry.player.puuid, entry.player.name, entry.player.tag))
                           .children([riotName(h, entry.player.name), `#${entry.player.tag}`]),
                     entry.banned && " (banned)",
                   ]),
@@ -105,13 +137,13 @@ export const leaderboardPage = (region: string, platform: Platform, { data, meta
         h.p.class("links").children([
           data.page > 1 &&
             h.a
-              .attr("href", leaderboardPath(region, platform, Math.min(data.page - 1, pages)))
+              .attr("href", leaderboardPath(region, platform, Math.min(data.page - 1, pages), act))
               .attr("rel", "prev")
               .children("Previous page"),
           h.span(`Page ${data.page} of ${pages}`),
           data.page < pages &&
             h.a
-              .attr("href", leaderboardPath(region, platform, data.page + 1))
+              .attr("href", leaderboardPath(region, platform, data.page + 1, act))
               .attr("rel", "next")
               .children("Next page"),
         ]),

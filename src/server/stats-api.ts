@@ -1,6 +1,8 @@
 /** The typed read API for the pages. Provide it in the Worker with `StatsApi.layer`. */
+import type { Profile, Premier, ServiceStatus } from "./features.ts";
 import { Context, Effect, Layer } from "effect";
 import {
+  type Account,
   type ErrorBody,
   InvalidRequest,
   type LeaderboardPage,
@@ -34,10 +36,18 @@ export const toError = (body: ErrorBody): StatsError => {
 export class StatsApi extends Context.Service<
   StatsApi,
   {
+    readonly profile: (
+      query: Extract<Query, { kind: "mastery" | "accolades" }>,
+    ) => Effect.Effect<Read<Profile>, StatsError>;
+    readonly premier: (request: {
+      region: string;
+      name: string;
+      tag: string;
+    }) => Effect.Effect<Read<Premier>, StatsError>;
+    readonly status: (region: string) => Effect.Effect<Read<ServiceStatus>, StatsError>;
+    readonly account: (request: { name: string; tag: string }) => Effect.Effect<Read<Account>, StatsError>;
     readonly player: (request: {
-      readonly region: string;
-      readonly name: string;
-      readonly tag: string;
+      readonly puuid: string;
       readonly mode?: string;
       readonly platform?: string;
     }) => Effect.Effect<Read<PlayerOverview>, StatsError>;
@@ -48,6 +58,7 @@ export class StatsApi extends Context.Service<
     readonly leaderboard: (request: {
       readonly region: string;
       readonly page: number;
+      readonly act?: string;
       readonly platform?: string;
     }) => Effect.Effect<Read<LeaderboardPage>, StatsError>;
   }
@@ -66,6 +77,10 @@ export class StatsApi extends Context.Service<
             ),
           );
         return StatsApi.of({
+          profile: (query) => send(query),
+          premier: (request) => send({ kind: "premier", ...request }),
+          status: (region) => send({ kind: "status", region }),
+          account: (request) => send({ kind: "account", ...request }),
           player: (request) => send({ kind: "player", ...request }),
           match: (request) => send({ kind: "match", ...request }),
           leaderboard: (request) => send({ kind: "leaderboard", ...request }),

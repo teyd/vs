@@ -33,11 +33,20 @@ a:hover{text-decoration-thickness:2px}
 .skip{position:absolute;left:-999rem}
 .skip:focus{position:static}
 input,select,button{font:inherit;padding:.25rem .5rem;max-width:100%}
-select{background:Canvas;color:CanvasText}
+.board{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;margin:1rem 0}
+.board input{width:7ch}
+tr#position{scroll-margin-top:30vh;background:#493914;color:#fc6}
+tr#position a{color:inherit}
 .scroll{overflow-x:auto}
 summary{cursor:pointer}
 nav details{margin-bottom:.75rem}
-@media(max-width:40rem){th,td{padding:.25rem}
+@media(max-width:40rem){
+[aria-label="Queues"] table,[aria-label="Agent mastery"] table,[aria-label="Premier history"] table,[aria-label="Recent accolades"] table{font-size:.875rem}
+[aria-label="Queues"] th{white-space:normal}
+[aria-label="Queues"] td{vertical-align:top}
+[aria-label="Queues"] summary{white-space:nowrap}
+[aria-label="Recent accolades"] td:first-child{width:12ch}
+th,td{padding:.25rem}
 main section :is(th,td):first-child{position:sticky;left:0;background:Canvas}
 [aria-label$="scoreboard"] td:first-child{min-width:14ch;max-width:14ch;white-space:normal;overflow-wrap:anywhere}
 [aria-label$="scoreboard"] td a span{display:inline-block}
@@ -75,13 +84,19 @@ const nav = (h: H) =>
         h.ul.children([
           h.li.children(h.a.attr("href", "/").children("Player search")),
           h.li.children(h.a.attr("href", "/leaderboard/eu").children("Leaderboard")),
-          h.li.children(h.a.attr("href", "/about").children("About & privacy")),
+          h.li.children(h.a.attr("href", "/premier").children("Premier")),
         ]),
       ),
   ]);
 
 const footer = (h: H) =>
   h.footer.children([
+    h.p
+      .class("links")
+      .children([
+        h.a.attr("href", "/status/eu").children("Status"),
+        h.a.attr("href", "/about").children("About & privacy"),
+      ]),
     h.p.children("This site isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games."),
     h.p.children([
       "Data from the unofficial ",

@@ -1,4 +1,4 @@
-import { PLATFORMS, type Platform, type Mode } from "../../shared/api.ts";
+import { isPuuid, PLATFORMS, type Platform, type Mode } from "../../shared/api.ts";
 
 const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
 const whole = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -41,15 +41,11 @@ const query = (params: Record<string, string>): string => {
 };
 const platformParam = (platform: Platform): Record<string, string> => (platform === "pc" ? {} : { platform });
 
-export const playerPath = (
-  region: string,
-  name: string,
-  tag: string,
-  platform: Platform = "pc",
-  mode: Mode = "competitive",
-): string =>
-  `/players/${region}/${encodeURIComponent(name)}/${encodeURIComponent(tag)}${query({ ...platformParam(platform), ...(mode === "competitive" ? {} : { mode }) })}`;
+export const playerPath = (puuid: string, platform: Platform = "pc", mode: Mode = "competitive"): string =>
+  `/players/${puuid}${query({ ...platformParam(platform), ...(mode === "competitive" ? {} : { mode }) })}`;
+export const playerLink = (puuid: string | null, name: string, tag: string) =>
+  puuid && isPuuid(puuid) ? playerPath(puuid.toLowerCase()) : `/search${query({ "riot-id": `${name}#${tag}` })}`;
 export const matchPath = (region: string, matchId: string): string =>
   `/matches/${region}/${encodeURIComponent(matchId)}`;
-export const leaderboardPath = (region: string, platform: Platform = "pc", page = 1): string =>
-  `/leaderboard/${region}${query({ ...platformParam(platform), ...(page > 1 ? { page: String(page) } : {}) })}`;
+export const leaderboardPath = (region: string, platform: Platform = "pc", page = 1, act?: string): string =>
+  `/leaderboard/${region}${query({ ...platformParam(platform), ...(act ? { act } : {}), ...(page > 1 ? { page: String(page) } : {}) })}`;

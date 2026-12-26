@@ -1,6 +1,6 @@
 /** The Worker entry: exports the default Worker and the Durable Object class. */
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { Effect } from "effect";
+import { Config, Effect } from "effect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import type { Query } from "../shared/api.ts";
 import { handle } from "./app.ts";
@@ -24,6 +24,7 @@ export default class Valstats extends Cloudflare.Worker<Valstats>()(
   },
   // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- Alchemy's DurableObject class type carries `any` in its requirements
   Effect.gen(function* () {
+    const revision = yield* Config.String("VS_REVISION").pipe(Config.withDefault("unknown"), Effect.orDie);
     const objects = yield* StatsObject;
     return {
       fetch: Effect.gen(function* () {
@@ -31,7 +32,9 @@ export default class Valstats extends Cloudflare.Worker<Valstats>()(
         const visitor = request.headers["cf-connecting-ip"] ?? "local";
         const stats = StatsApi.layer((query: Query) => objects.getByName("global").query(query, visitor));
         const url = new URL(request.url, "http://valstats");
-        return yield* handle(request.method, url, request.headers["if-none-match"]).pipe(Effect.provide(stats));
+        return yield* handle(request.method, url, request.headers["if-none-match"], revision).pipe(
+          Effect.provide(stats),
+        );
       }),
     };
   }),

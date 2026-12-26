@@ -1,21 +1,21 @@
 import { pins } from "./rounds.ts";
 import { leadChart } from "./charts.ts";
 import type { MatchDetail, MatchPlayer, Read, Team } from "../../shared/api.ts";
-import { formatNumber, percent, playerPath, ratio, REGION_NAMES } from "./format.ts";
+import { formatNumber, percent, playerLink, ratio, REGION_NAMES } from "./format.ts";
 import { type H, NO_STORE, type Page, CACHE_MATCH } from "./layout.ts";
 import { dataNotices, riotName, table, time } from "./parts.ts";
 
-const playerCell = (h: H, region: string, player: MatchPlayer) =>
+const playerCell = (h: H, player: MatchPlayer) =>
   h.td.children(
     player.name === null || player.tag === null
       ? "Hidden player"
       : h.a
-          .attr("href", playerPath(region, player.name, player.tag))
+          .attr("href", playerLink(player.puuid, player.name, player.tag))
           .children([riotName(h, player.name), h.span.children(`#${player.tag}`)]),
   );
 
 /** `team` is null in free-for-all modes, where the upstream gives every player a team of their own. */
-const scoreboard = (h: H, region: string, team: Team | null, players: MatchDetail["players"], rounds: number) => {
+const scoreboard = (h: H, team: Team | null, players: MatchDetail["players"], rounds: number) => {
   const title = team === null ? "Players" : `${team.teamId} team`;
   return h.section.key(team?.teamId ?? "all").children([
     h.h2.children(
@@ -71,7 +71,7 @@ const scoreboard = (h: H, region: string, team: Team | null, players: MatchDetai
             formatNumber(s.damageDealt),
           ];
           return h.tr.key(String(index)).children([
-            playerCell(h, region, player),
+            playerCell(h, player),
             ...metrics.map((value, i) =>
               h.td
                 .key("round" + i)
@@ -107,7 +107,7 @@ export const matchPage = (region: string, { data, meta }: Read<MatchDetail>): Pa
         data.completed ? "" : " (not completed)",
       ]),
       ...dataNotices(h, meta),
-      ...(sides ?? [null]).map((team) => scoreboard(h, region, team, data.players, rounds)),
+      ...(sides ?? [null]).map((team) => scoreboard(h, team, data.players, rounds)),
       ...(rounds > 0
         ? [
             h.p("ADR: damage per round. FB: first bloods. 2K+: rounds with at least two enemy kills."),

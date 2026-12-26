@@ -9,8 +9,12 @@ import { homePage, search } from "./pages/home.ts";
 import { NO_STORE, type Page, renderDocument, STYLE } from "./pages/layout.ts";
 import { consoleLeaderboardPage, leaderboardPage } from "./pages/leaderboard.ts";
 import { matchPage } from "./pages/match.ts";
+import { profilePage } from "./pages/profile.ts";
+import { premierSearch, premierPage, premierForm } from "./pages/premier.ts";
+import { servicePage } from "./pages/service.ts";
 import { playerPage } from "./pages/player.ts";
 import { crashedPage, errorPage, methodNotAllowedPage, notFoundPage } from "./pages/status.ts";
+import { BOARD_SIZE, LEADERBOARD_PAGE_SIZE } from "./resource.ts";
 import { StatsApi } from "./stats-api.ts";
 
 let styleHash: Promise<string> | undefined;
@@ -24,6 +28,9 @@ Disallow: /players/
 Disallow: /matches/
 Disallow: /leaderboard
 Disallow: /search
+Disallow: /premier/
+Disallow: /premier?
+Disallow: /status/
 `;
 const ROBOTS_CACHE = "public, max-age=86400";
 
@@ -61,15 +68,15 @@ const decodeSegment = (segment: string): string => {
   }
 };
 
-const resolve = (url: URL) =>
+const resolve = (url: URL, revision?: string) =>
   Effect.gen(function* () {
     const parts = url.pathname.split("/").slice(1).map(decodeSegment);
-    const [kind = "", region = "", first = "", second = ""] = parts;
+    const [kind = "", region = "", first = ""] = parts;
     const platform = url.searchParams.get("platform") ?? "pc";
 
     if (url.pathname === "/") return homePage();
-    if (url.pathname === "/about") return aboutPage();
-    if (url.pathname === "/search") return search(url.searchParams);
+    if (url.pathname === "/about") return aboutPage(revision);
+    if (url.pathname === "/search") return yield* search(url.searchParams);
     if (url.pathname === "/leaderboard") return { location: leaderboardPath("eu") };
 
     const isRegion = (REGIONS as ReadonlyArray<string>).includes(region);
@@ -77,24 +84,44 @@ const resolve = (url: URL) =>
       return consoleLeaderboardPage(region);
     }
 
+    if (url.pathname === "/premier") return premierSearch(url.searchParams);
     const api = yield* StatsApi;
-    if (kind === "players" && parts.length === 4) {
+    if (kind === "status" && parts.length === 2) return servicePage(region, yield* api.status(region));
+    if (kind === "premier" && parts.length === 4) {
+      const tag = parts[3]!;
+      return yield* api.premier({ region, name: first, tag }).pipe(
+        Effect.map((read) => premierPage(region, read)),
+        Effect.catchTag("NotFound", () => Effect.succeed(premierForm(first, tag, region, 404))),
+      );
+    }
+    if (kind === "players" && parts.length === 3 && (first === "mastery" || first === "accolades")) {
+      return profilePage(
+        yield* api.profile({ kind: first, puuid: region, ...(url.searchParams.has("platform") ? { platform } : {}) }),
+      );
+    }
+    if (kind === "players" && parts.length === 2) {
       const read = yield* api.player({
-        region,
-        name: first,
-        tag: second,
-        platform,
+        puuid: parts[1]!,
+        ...(url.searchParams.has("platform") ? { platform } : {}),
         mode: url.searchParams.get("mode") ?? "competitive",
       });
-      return playerPage(region, platformOf(platform), read);
+      return playerPage(read);
     }
     if (kind === "matches" && parts.length === 3) {
       return matchPage(region, yield* api.match({ region, matchId: first }));
     }
     if (kind === "leaderboard" && parts.length === 2) {
-      const page = Number(url.searchParams.get("page") ?? "1");
-      const read = yield* api.leaderboard({ region, page, platform });
-      return leaderboardPage(region, platformOf(platform), read);
+      const raw = url.searchParams.get("position");
+      const position = raw ? Number(raw) : undefined;
+      if (raw && (!/^[1-9]\d{0,4}$/.test(raw) || Number(raw) > BOARD_SIZE))
+        return errorPage({ _tag: "InvalidRequest", message: "choose a position from 1 to 15,000" });
+      const act = url.searchParams.get("act") || undefined;
+      const page =
+        position === undefined
+          ? Number(url.searchParams.get("page") ?? "1")
+          : Math.ceil(position / LEADERBOARD_PAGE_SIZE);
+      const read = yield* api.leaderboard({ region, page, platform, ...(act ? { act } : {}) });
+      return leaderboardPage(region, platformOf(platform), read, act, position);
     }
     return notFoundPage();
   });
@@ -128,10 +155,12 @@ const render = (page: Page, extra: Readonly<Record<string, string>>) =>
     headers: { ...extra, "cache-control": page.cacheControl, ...page.headers },
   }));
 
-export const handle = (method: string, url: URL, ifNoneMatch?: string) =>
+export const handle = (method: string, url: URL, ifNoneMatch?: string, revision?: string) =>
   Effect.gen(function* () {
-    // Player and match pages name people, so search engines are told to leave them out.
-    const extra: Record<string, string> = /^\/(players|matches)\//.test(url.pathname)
+    // Keep lookups and live service reports out of search indexes.
+    const extra: Record<string, string> = /^\/(?:players\/|matches\/|premier(?:\/|$)|status\/|search$)/.test(
+      url.pathname,
+    )
       ? { "x-robots-tag": "noindex" }
       : {};
     if (method !== "GET" && method !== "HEAD") {
@@ -141,7 +170,7 @@ export const handle = (method: string, url: URL, ifNoneMatch?: string) =>
       const robots = { status: 200, contentType: "text/plain; charset=utf-8", body: ROBOTS };
       return yield* send({ ...robots, headers: { "cache-control": ROBOTS_CACHE } }, ifNoneMatch);
     }
-    const found = yield* resolve(url).pipe(
+    const found = yield* resolve(url, revision).pipe(
       Effect.catch((error: StatsError) => Effect.succeed(errorPage(errorBody(error)))),
       // A bug must still answer with our headers: without Cache-Control the edge would guess a lifetime.
       Effect.catchDefect((defect) => Effect.as(Effect.logError(defect), crashedPage())),

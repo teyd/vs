@@ -1,10 +1,11 @@
+import type { LeaderboardPage } from "../src/shared/api.ts";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Fiber, Layer, Redacted } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { TestClock } from "effect/testing";
 import { makeBackend } from "../src/server/backend.ts";
-import { sampleBody } from "../src/server/fixtures.ts";
+import { samplePuuid, sampleBody } from "../src/server/fixtures.ts";
 import { Gateway } from "../src/server/gateway.ts";
 import type { Resource } from "../src/server/resource.ts";
 import { type Answer, DataSource, liveSource, sampleSource, Unreachable } from "../src/server/source.ts";
@@ -48,6 +49,30 @@ const read = (name: string) =>
 const outcome = <A, E>(result: { _tag: string; success?: A; failure?: E }) => result.failure ?? result.success;
 
 describe("gateway", () => {
+  it.effect("merges different pages of an act and serves later pages from the same snapshot", () => {
+    const { state, layer } = env();
+    const board = {
+      kind: "leaderboard",
+      platform: "pc",
+      region: "eu",
+      page: 1,
+      act: "97b6e739-44cc-ffa7-49ad-398ba502ceb0",
+    } as const;
+    state.next = { ...ok, body: sampleBody(board) };
+    return Effect.gen(function* () {
+      const gateway = yield* Gateway;
+      const fiber = yield* Effect.forkChild(
+        Effect.all([gateway.read(board), gateway.read({ ...board, page: 2 })], { concurrency: "unbounded" }),
+      );
+      yield* TestClock.adjust("1 second");
+      const [first, second] = yield* Fiber.join(fiber);
+      assert.strictEqual((first.data as LeaderboardPage).entries.length, 100);
+      assert.strictEqual((second.data as LeaderboardPage).entries[0]?.rank, 101);
+      yield* TestClock.adjust("7 days");
+      assert.deepEqual(yield* gateway.read({ ...board, page: 2 }), second);
+      assert.strictEqual(state.calls, 1);
+    }).pipe(Effect.provide(layer));
+  });
   it.effect("merges identical in-flight requests and caches", () => {
     const { state, layer } = env();
     return Effect.gen(function* () {
@@ -61,6 +86,22 @@ describe("gateway", () => {
       yield* Fiber.join(fiber);
       yield* gateway.read(resource("SampleFox"));
       assert.strictEqual(state.calls, 1);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("shares account data between Riot ID and PUUID lookups in either order", () => {
+    const { state, layer } = env();
+    return Effect.gen(function* () {
+      const gateway = yield* Gateway;
+      const direct = { kind: "accountByPuuid", puuid: samplePuuid(0) } as const;
+      yield* read("SampleFox");
+      yield* gateway.read(direct);
+      yield* TestClock.adjust("2 hours");
+      const fiber = yield* Effect.forkChild(gateway.read(direct));
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(fiber);
+      yield* gateway.read(resource("samplefox"));
+      assert.strictEqual(state.calls, 2);
     }).pipe(Effect.provide(layer));
   });
 
@@ -98,9 +139,35 @@ describe("gateway", () => {
 });
 
 const sample = Gateway.layer(30).pipe(Layer.provide([sampleSource, Store.layer.pipe(Layer.provide(sqlite))]));
-const player = { region: "eu", name: "SampleOwl", tag: "DEMO" };
+const player = { puuid: samplePuuid(1) };
 
 describe("read API", () => {
+  it.effect.each(["", "xx"])("stops at a missing or unsupported account region (%s)", (region) => {
+    let calls = 0;
+    const layer = Layer.succeed(
+      Gateway,
+      Gateway.of({
+        read: () =>
+          Effect.sync(() => {
+            calls++;
+            return {
+              data: { region, platforms: ["pc"] },
+              meta: { source: "live" as const, stale: false, fetchedAt: 0 },
+            };
+          }),
+      }),
+    );
+    return Effect.gen(function* () {
+      const backend = yield* makeBackend;
+      const result = yield* backend.query({ kind: "player", ...player }, "test");
+      assert.deepStrictEqual(result, {
+        ok: false,
+        error: { _tag: "UpstreamError", message: "Account region is missing or unsupported." },
+      });
+      assert.strictEqual(calls, 1);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("reads an overview from sample data with typed errors", () =>
     Effect.gen(function* () {
       const backend = yield* makeBackend;
@@ -108,13 +175,14 @@ describe("read API", () => {
         const api = yield* StatsApi;
         const { data, meta } = yield* api.player(player);
         assert.strictEqual(meta.source, "sample");
+        assert.strictEqual(data.platform, "console");
         assert.deepStrictEqual(data.unavailable, []);
         // Three recent and four archived records overlap on two games.
         assert.lengthOf(data.history!, 5);
         assert.strictEqual(new Set(data.history?.map((row) => row.matchId)).size, 5);
         assert.strictEqual(data.matches?.[0]?.agent, "Sova");
-        assert.strictEqual((yield* Effect.flip(api.player({ ...player, name: "Nobody" })))._tag, "NotFound");
-        assert.strictEqual((yield* Effect.flip(api.player({ ...player, region: "xx" })))._tag, "InvalidRequest");
+        assert.strictEqual((yield* Effect.flip(api.player({ puuid: samplePuuid(99) })))._tag, "NotFound");
+        assert.strictEqual((yield* Effect.flip(api.player({ puuid: "xx" })))._tag, "InvalidRequest");
         for (let i = 0; i < 27; i++) yield* api.leaderboard({ region: "eu", page: 1 });
         assert.strictEqual((yield* Effect.flip(api.leaderboard({ region: "eu", page: 1 })))._tag, "RateLimited");
       }).pipe(Effect.provide(StatsApi.layer((query) => backend.query(query, "visitor"))));

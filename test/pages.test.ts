@@ -1,10 +1,11 @@
+import { actTotal } from "../src/server/pages/player.ts";
 import { createHash } from "node:crypto";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { handle } from "../src/server/app.ts";
 import { makeBackend } from "../src/server/backend.ts";
-import { sampleMatchId } from "../src/server/fixtures.ts";
+import { samplePuuid, sampleMatchId } from "../src/server/fixtures.ts";
 import { Gateway } from "../src/server/gateway.ts";
 import { STYLE } from "../src/server/pages/layout.ts";
 import { sampleSource } from "../src/server/source.ts";
@@ -23,8 +24,14 @@ const answering = (value: unknown) =>
     Effect.succeed<Outcome>({ ok: true, value: { data: value, meta: { source: "live", fetchedAt: 0, stale: true } } }),
   );
 
-const get = (path: string, layer: Layer.Layer<StatsApi> = sample, method = "GET", ifNoneMatch?: string) =>
-  handle(method, new URL(path, "http://valstats"), ifNoneMatch).pipe(
+const get = (
+  path: string,
+  layer: Layer.Layer<StatsApi> = sample,
+  method = "GET",
+  ifNoneMatch?: string,
+  revision?: string,
+) =>
+  handle(method, new URL(path, "http://valstats"), ifNoneMatch, revision).pipe(
     Effect.provide(layer),
     Effect.flatMap((response) => {
       const web = HttpServerResponse.toWeb(response);
@@ -35,6 +42,7 @@ const get = (path: string, layer: Layer.Layer<StatsApi> = sample, method = "GET"
     }),
   );
 
+const fox = `/players/${samplePuuid(0)}`;
 const EVIL = '<script>alert("x")</script>&';
 const stats = {
   score: 1,
@@ -49,9 +57,36 @@ const stats = {
 };
 
 describe("pages", () => {
+  it.effect("places competitive totals before the act table and ignores unplayed acts", () =>
+    Effect.gen(function* () {
+      const html = (yield* get(fox)).body;
+      const total = "Total: 128 competitive games, 66 wins (52%), 6 acts";
+      assert.include(html, total);
+      assert.isBelow(html.indexOf("Act history"), html.indexOf(total));
+      assert.isBelow(html.indexOf(total), html.indexOf('aria-label="Act history"'));
+      const empty = { season: "e1a1", tier: { id: 0, name: "" }, games: 0, wins: 0, rr: 0 };
+      assert.strictEqual(actTotal([empty]), "");
+      assert.strictEqual(
+        actTotal([{ ...empty, games: 7842, wins: 4201 }, empty]),
+        "Total: 7,842 competitive games, 4,201 wins (54%), 1 act",
+      );
+    }),
+  );
+  it.effect("selects a past act, jumps across pages and rejects invalid positions and acts", () =>
+    Effect.gen(function* () {
+      const act = "97b6e739-44cc-ffa7-49ad-398ba502ceb0";
+      const page = yield* get(`/leaderboard/eu?act=${act}&position=109`);
+      assert.include(page.body, "Page 2 of 2");
+      assert.include(page.body, `value="${act}" selected`);
+      assert.include(page.body, `href="/leaderboard/eu?act=${act}"`);
+      assert.include(page.body, 'id="position" aria-current="true"><td class="n">109');
+      for (const query of ["position=0", "position=201", "position=15001", "position=1.5", "act=fake"])
+        assert.strictEqual((yield* get(`/leaderboard/eu?${query}`)).status, 400);
+    }),
+  );
   it.effect("keeps every rating row and joins stored stats by match ID across gaps", () =>
     Effect.gen(function* () {
-      const account = { name: "SampleFox", tag: "DEMO" };
+      const account = { puuid: samplePuuid(0), region: "eu", platforms: ["pc"], name: "SampleFox", tag: "DEMO" };
       const history = ["Ascent", "Bind"].map((map, i) => ({
         map,
         matchId: sampleMatchId(i),
@@ -61,9 +96,10 @@ describe("pages", () => {
         date: i === 0 ? "2026-12-02" : "2026-12-01",
       }));
       const page = yield* get(
-        "/players/eu/SampleFox/DEMO",
+        fox,
         answering({
           account,
+          platform: "pc",
           mode: "competitive",
           rank: null,
           unavailable: [],
@@ -96,7 +132,12 @@ describe("pages", () => {
   it.effect.each([
     ["/", "Search player"],
     ["/about", "endorsed by Riot Games"],
-    ["/players/eu/SampleFox/DEMO", "Match history"],
+    [fox, "Match history"],
+    [fox + "/mastery?platform=console", fox + "/accolades?platform=console"],
+    [fox + "/accolades", "Kills"],
+    ["/premier", "Find team"],
+    ["/premier/eu/Sample/DEMO", "/matches/eu/" + sampleMatchId(1)],
+    ["/status/eu", "1, 2, 3, 5"],
     [`/matches/eu/${sampleMatchId(0)}`, "Hidden player"],
     ["/leaderboard/eu?page=2", "Page 2 of 2"],
   ])("renders %s", ([path, text]) =>
@@ -109,9 +150,40 @@ describe("pages", () => {
     }),
   );
 
+  it.effect("links only validated builds using a short label", () =>
+    Effect.gen(function* () {
+      const hash = "08e9faf" + "a".repeat(33);
+      const page = yield* get("/about", sample, "GET", undefined, hash);
+      assert.include(
+        page.body,
+        `Build <a href="https://github.com/teyd/vs/commit/${hash}" rel="noreferrer">08e9faf</a></p>`,
+      );
+      for (const invalid of ["unknown", hash + "-dirty", hash + "/other"])
+        assert.notInclude((yield* get("/about", sample, "GET", undefined, invalid)).body, "Build ");
+    }),
+  );
+  it.effect("validates Premier searches and handles missing teams", () =>
+    Effect.gen(function* () {
+      const redirect = yield* get("/premier?region=eu&name=Team+Name&tag=%23ABC");
+      assert.strictEqual(redirect.headers.get("location"), "/premier/eu/Team%20Name/ABC");
+      assert.strictEqual((yield* get("/premier?region=eu&name=..&tag=ABC")).status, 400);
+      const missing = yield* get("/premier/eu/Missing/ABC");
+      assert.strictEqual(missing.status, 404);
+      assert.include(missing.body, "Team not found");
+    }),
+  );
+  it.effect("keeps dynamic lookups out of search and supports revalidation", () =>
+    Effect.gen(function* () {
+      for (const path of [fox + "/mastery", fox + "/accolades", "/premier/eu/Sample/DEMO", "/status/eu"]) {
+        const page = yield* get(path);
+        assert.strictEqual(page.headers.get("x-robots-tag"), "noindex");
+        assert.strictEqual((yield* get(path, sample, "GET", page.headers.get("etag")!)).status, 304);
+      }
+    }),
+  );
   it.effect("labels sample data", () =>
     Effect.gen(function* () {
-      assert.include((yield* get("/players/eu/SampleFox/DEMO")).body, "Sample data.");
+      assert.include((yield* get(fox)).body, "Sample data.");
     }),
   );
 
@@ -145,7 +217,7 @@ describe("pages", () => {
   it.effect.each([
     ["/", statics],
     ["/about", statics],
-    ["/players/eu/SampleFox/DEMO", brief],
+    [fox, brief],
     ["/leaderboard/eu", brief],
     [`/matches/eu/${sampleMatchId(0)}`, "public, max-age=300, stale-while-revalidate=3600, stale-if-error=3600"],
     ["/robots.txt", "public, max-age=86400"],
@@ -169,7 +241,7 @@ describe("pages", () => {
 
   it.effect("keeps player and match pages out of search engines", () =>
     Effect.gen(function* () {
-      for (const path of ["/players/eu/SampleFox/DEMO", "/players/eu/Nobody/DEMO", `/matches/eu/${sampleMatchId(0)}`]) {
+      for (const path of [fox, "/players/eu/Nobody/DEMO", `/matches/eu/${sampleMatchId(0)}`]) {
         assert.strictEqual((yield* get(path)).headers.get("x-robots-tag"), "noindex");
       }
       assert.isNull((yield* get("/")).headers.get("x-robots-tag"));
@@ -222,7 +294,11 @@ describe("pages", () => {
   it.effect.each([
     ["/nope", 404],
     ["/players/eu/Nobody/DEMO", 404],
-    ["/players/xx/SampleFox/DEMO", 400],
+    ["/players/eu/SampleFox/DEMO", 404],
+    ["/players/bad", 400],
+    [fox + "%2Fmore", 400],
+    [fox + "%0A", 400],
+    [fox + "?platform=other", 400],
     ["/leaderboard/eu?page=0", 400],
     ["/matches/eu/not-an-id", 400],
   ])("answers %s with %i", ([path, status]) =>
@@ -258,11 +334,21 @@ describe("pages", () => {
 
   it.effect("shows missing sections and stale data on a player page", () =>
     Effect.gen(function* () {
-      const account = { puuid: "p", region: "eu", name: EVIL, tag: "T", level: 1, cardId: "", titleId: "" };
+      const account = {
+        puuid: samplePuuid(0),
+        platforms: ["pc"],
+        region: "eu",
+        name: EVIL,
+        tag: "T",
+        level: 1,
+        cardId: "",
+        titleId: "",
+      };
       const page = yield* get(
-        "/players/eu/x/T",
+        fox,
         answering({
           account,
+          platform: "pc",
           mode: "competitive",
           rank: null,
           history: [],
@@ -298,7 +384,7 @@ describe("pages", () => {
       );
       assert.notInclude(board.body, "<script");
       assert.notInclude(board.body, '"><b>');
-      assert.strictEqual(board.body.match(/href="\/players\//g)?.length, 1);
+      assert.strictEqual(board.body.match(/href="\/search\?riot-id=/g)?.length, 1);
       const match = yield* get(
         `/matches/eu/${sampleMatchId(0)}`,
         answering({
@@ -367,9 +453,26 @@ describe("pages", () => {
     }),
   );
 
+  it.effect("uses stable links and only offers available platforms", () =>
+    Effect.gen(function* () {
+      const match = yield* get(`/matches/eu/${sampleMatchId(0)}`);
+      assert.include(match.body, `href="${fox}"`);
+      const board = yield* get("/leaderboard/eu");
+      assert.include(board.body, 'href="/players/00000000-0000-4000-8007-000000000001"');
+      const owl = yield* get(`/players/${samplePuuid(1)}`);
+      assert.include(owl.body, "Europe, Console");
+      assert.notInclude(owl.body, 'aria-label="Platform"');
+      const pc = yield* get(fox);
+      assert.include(pc.body, 'aria-current="page">PC');
+      const consolePage = yield* get(fox + "?platform=console", sample, "GET", pc.headers.get("etag")!);
+      assert.strictEqual(consolePage.status, 200);
+      assert.include(consolePage.body, 'aria-current="page">Console');
+    }),
+  );
+
   it.effect("keeps the platform and separates mode ETags, content and invalid requests", () =>
     Effect.gen(function* () {
-      const path = "/players/eu/SampleFox/DEMO?platform=console";
+      const path = `${fox}?platform=console`;
       const ranked = yield* get(path);
       assert.isBelow(ranked.body.indexOf("</table>"), ranked.body.indexOf("<svg"));
       assert.isBelow(ranked.body.lastIndexOf("</table>"), ranked.body.lastIndexOf("<svg"));
@@ -397,7 +500,7 @@ describe("pages", () => {
   );
   it.effect("omits scores and outcomes for stored deathmatches", () =>
     Effect.gen(function* () {
-      const page = yield* get("/players/eu/SampleFox/DEMO?mode=deathmatch");
+      const page = yield* get(`${fox}?mode=deathmatch`);
       assert.notInclude(page.body, "RR after each ranked match");
       assert.include(page.body, "Results unavailable.");
       assert.notInclude(page.body, ">Result<");
@@ -417,8 +520,7 @@ describe("pages", () => {
   );
 });
 
-const search = (riotId: string, rest = "region=eu&platform=pc") =>
-  get(`/search?riot-id=${encodeURIComponent(riotId)}&${rest}`);
+const search = (riotId: string) => get(`/search?riot-id=${encodeURIComponent(riotId)}`);
 
 describe("search form", () => {
   it.effect("asks for the Riot ID in one required field", () =>
@@ -429,16 +531,15 @@ describe("search form", () => {
       assert.include(input[0], 'name="riot-id"');
       assert.include(input[0], 'placeholder="name#tag"');
       assert.include(input[0], "required");
+      assert.notInclude(body, "<select");
     }),
   );
 
-  it.effect.each([
-    ["SampleFox#DEMO", "region=eu&platform=pc", "/players/eu/SampleFox/DEMO"],
-    ["  Sample Fox # DEMO ", "region=na&platform=console", "/players/na/Sample%20Fox/DEMO?platform=console"],
-    ["Ünï 狐#日本", "region=kr", `/players/kr/${encodeURIComponent("Ünï 狐")}/${encodeURIComponent("日本")}`],
-  ])("redirects %s", ([riotId, rest, location]) =>
+  it.effect.each(["SampleFox#DEMO", "  SampleFox # demo "])("redirects %s", (riotId) =>
     Effect.gen(function* () {
-      const response = yield* search(riotId as string, rest);
+      const response = yield* search(riotId);
+      const location = fox;
+      assert.strictEqual(response.headers.get("x-robots-tag"), "noindex");
       assert.strictEqual(response.status, 303);
       assert.strictEqual(response.headers.get("location"), location);
       assert.strictEqual(response.headers.get("cache-control"), "no-store");
@@ -458,6 +559,19 @@ describe("search form", () => {
       assert.include(page.body, 'aria-invalid="true"');
       assert.match(page.body, new RegExp(`id="riot-id-error"[^>]*>[^<]*${message}`));
       assert.include(page.body, `value="${riotId}"`);
+    }),
+  );
+
+  it.effect("keeps unknown players and service errors inline", () =>
+    Effect.gen(function* () {
+      const page = yield* search("Nobody#DEMO");
+      assert.strictEqual(page.status, 404);
+      assert.include(page.body, "Player not found");
+      assert.include(page.body, 'value="Nobody#DEMO"');
+      const busy = yield* get("/search?riot-id=Name%23TAG", failing({ _tag: "UpstreamBusy", retryAfterSeconds: 7 }));
+      assert.strictEqual(busy.status, 503);
+      assert.strictEqual(busy.headers.get("retry-after"), "7");
+      assert.include(busy.body, "Reload in 7 seconds");
     }),
   );
 

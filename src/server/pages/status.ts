@@ -28,7 +28,7 @@ const page = (status: number, title: string, text: string, headers: Record<strin
 });
 
 export const notFoundPage = (): Page =>
-  page(404, "Not found", "Nothing matches this address. Check the name, tag and region, then search again.");
+  page(404, "Not found", "Nothing matches this address. Check the address, then search again.");
 
 export const methodNotAllowedPage = (): Page =>
   page(405, "Method not allowed", "Pages on this site can only be read.", { allow: "GET, HEAD" });
@@ -49,7 +49,11 @@ export const errorPage = (error: ErrorBody): Page => {
         "retry-after": String(error.retryAfterSeconds),
       });
     case "UpstreamError":
-      return page(502, "Data source unavailable", sectionMessage(error));
+      return page(
+        502,
+        "Data source unavailable",
+        error.message.startsWith("Account ") ? error.message : sectionMessage(error),
+      );
     case "InvalidRequest":
       return page(400, "Invalid request", `The address has a problem: ${error.message}.`);
   }
