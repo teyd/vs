@@ -12,10 +12,10 @@ import type { Gateway } from "./gateway.ts";
 import {
   appendListPage,
   initNameJob,
-  MAX_MATCH_LOOKUPS,
-  MAX_TIME_PROBES,
+  MAX_COVERAGE_PROBES,
+  MAX_REFINE_LOOKUPS,
   type NameJobState,
-  nextProbeIndex,
+  nextStep,
   recordProbe,
   type StoredMatchStub,
   toNameHistory,
@@ -44,12 +44,12 @@ export interface NameJobs {
   readonly nextAlarmAt: () => number | null;
 }
 
-/** Upgrades legacy pre-pagination job payloads cleanly by triggering a fresh list load. */
+/** Upgrades legacy pre-v2 job payloads cleanly by triggering a fresh paginated list load. */
 const parseJobState = (raw: unknown): NameJobState | null => {
   if (typeof raw !== "string") return null;
   try {
     const parsed = JSON.parse(raw) as Partial<NameJobState>;
-    if (typeof parsed.listDone !== "boolean" || !Array.isArray(parsed.probeIndices)) return null;
+    if (parsed.version !== 2 || typeof parsed.listDone !== "boolean") return null;
     return parsed as NameJobState;
   } catch {
     return null;
@@ -63,14 +63,14 @@ export const createNameJobs = (options: {
   readonly onUpdate?: (puuid: string) => void;
   readonly now?: () => number;
   readonly paceMs?: number;
-  readonly probes?: number;
-  readonly maxLookups?: number;
+  readonly maxCoverageProbes?: number;
+  readonly maxRefineLookups?: number;
 }): NameJobs => {
   const { sql, gateway, scheduleAlarm, onUpdate } = options;
   const now = options.now ?? (() => Date.now());
   const paceMs = options.paceMs ?? NAME_JOB_PACE_MS;
-  const probes = options.probes ?? MAX_TIME_PROBES;
-  const maxLookups = options.maxLookups ?? MAX_MATCH_LOOKUPS;
+  const maxCoverageProbes = options.maxCoverageProbes ?? MAX_COVERAGE_PROBES;
+  const maxRefineLookups = options.maxRefineLookups ?? MAX_REFINE_LOOKUPS;
   const memo = new Map<string, JobRow>();
 
   const hasTable = sql.run("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'name_jobs'", []);
@@ -204,8 +204,8 @@ export const createNameJobs = (options: {
           readonly matches: ReadonlyArray<StoredMatchStub>;
         };
         const nextState = appendListPage(baseState, list.matches, list.total, list.after, now(), {
-          probes,
-          maxLookups,
+          maxCoverageProbes,
+          maxRefineLookups,
         });
         const nextAt = nextState.done ? 0 : now() + nextDelay();
         saveRow({ puuid, region, state: nextState, updatedAt: nextState.updatedAt, nextAt });
@@ -214,13 +214,13 @@ export const createNameJobs = (options: {
         if (error instanceof NotFound) {
           const empty = baseState
             ? initNameJob(baseState.matches, baseState.total, now(), {
-                probes,
-                maxLookups,
+                maxCoverageProbes,
+                maxRefineLookups,
                 pagesLoaded: baseState.pagesLoaded,
                 pagesTotal: baseState.pagesLoaded,
                 listDone: true,
               })
-            : initNameJob([], 0, now(), { probes, maxLookups, listDone: true });
+            : initNameJob([], 0, now(), { maxCoverageProbes, maxRefineLookups, listDone: true });
           const nextAt = empty.done ? 0 : now() + nextDelay();
           saveRow({ puuid, region, state: empty, updatedAt: empty.updatedAt, nextAt });
           if (empty.done) onUpdate?.(puuid);
@@ -240,24 +240,24 @@ export const createNameJobs = (options: {
     let changed = false;
 
     while (!state.done) {
-      const idx = nextProbeIndex(state);
-      if (idx === null) {
+      const step = nextStep(state);
+      if (step === null) {
         state = { ...state, done: true, updatedAt: now() };
         changed = true;
         break;
       }
-      const match = state.matches[idx]!;
+      const match = state.matches[step.index]!;
       const resource = { kind: "matchIdentity", region, matchId: match.matchId, puuid } as const;
       const isCached = gateway.hasFresh?.(resource) ?? false;
 
       try {
         const res = await gateway.read(resource, { background: true });
         const identity = res.data as { readonly name: string; readonly tag: string } | null;
-        state = recordProbe(state, idx, identity, !isCached, now());
+        state = recordProbe(state, step.index, identity, !isCached, now(), step.phase);
         changed = true;
       } catch (error) {
         if (error instanceof NotFound) {
-          state = recordProbe(state, idx, null, !isCached, now());
+          state = recordProbe(state, step.index, null, !isCached, now(), step.phase);
           changed = true;
         } else if (error instanceof UpstreamBusy) {
           const backoff = now() + Math.max(paceMs, error.retryAfterSeconds * 1000 + 1_000);

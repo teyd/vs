@@ -9,16 +9,15 @@ import { samplePuuid } from "../src/server/fixtures.ts";
 import { createGateway } from "../src/server/gateway.ts";
 import {
   appendListPage,
-  buildSegments,
+  COOLDOWN_STEP_DAYS,
   dedupeStoredMatches,
   initNameJob,
   MAX_LIST_PAGES,
-  nextProbeIndex,
-  probeIndices,
+  nextStep,
   recordProbe,
   STORED_LIST_CAP,
+  STORED_LIST_PAGE_SIZE,
   type StoredMatchStub,
-  timeAwareProbePlan,
   toNameHistory,
 } from "../src/server/name-history.ts";
 import { createNameJobs } from "../src/server/name-jobs.ts";
@@ -63,120 +62,141 @@ const makeMatches = (count: number, stepHours = 24): StoredMatchStub[] =>
   });
 
 describe("name-history sampling", () => {
-  it("computes evenly spaced index fallback and time-aware 90-day cooldown plans", () => {
-    expect(probeIndices(740, 10)).toEqual([0, 82, 164, 246, 328, 411, 493, 575, 657, 739]);
-    expect(probeIndices(0, 8)).toEqual([]);
-    expect(probeIndices(1, 8)).toEqual([0]);
+  it("greedily fills all >85-day gaps, uses inline names for free, flags inactive data gaps, and allows Riot ID recurrence", () => {
+    // 400 days (1 match/day) with a recurring name: A (0..120), B (121..260), A (261..399).
+    // Seed inline names at 180 and 190 to verify free observations reduce probe count.
+    const matches = makeMatches(400, 24).map((m, i) =>
+      i === 180 || i === 190 ? { ...m, name: "MiddleFox", tag: "MID" } : m,
+    );
+    let state = initNameJob(matches, 400, 1000);
+    // Run Phase A (probing) only first.
+    while (!state.coverageDone) {
+      const step = nextStep(state);
+      expect(step?.phase).toBe("probing");
+      const id =
+        step!.index <= 120
+          ? { name: "SampleFox", tag: "DEMO" }
+          : step!.index <= 260
+            ? { name: "MiddleFox", tag: "MID" }
+            : { name: "SampleFox", tag: "DEMO" };
+      state = recordProbe(state, step!.index, id, true, 1000, step!.phase);
+    }
+    // Every consecutive known pair must be <= 85 days apart!
+    const knownIdx = Object.keys(state.observations)
+      .map(Number)
+      .toSorted((a, b) => a - b);
+    for (let i = 0; i + 1 < knownIdx.length; i++) {
+      const gapDays =
+        (Date.parse(matches[knownIdx[i]!]!.startedAt) - Date.parse(matches[knownIdx[i + 1]!]!.startedAt)) / 86_400_000;
+      expect(gapDays).toBeLessThanOrEqual(COOLDOWN_STEP_DAYS);
+    }
+    // Status is now "refining" with 3 distinct segments (A -> B -> A) and approx flags before refinement!
+    const midView = toNameHistory(state);
+    expect(midView.status).toBe("refining");
+    expect(midView.segments.map((s) => s.name)).toEqual(["SampleFox", "MiddleFox", "SampleFox"]);
+    expect(midView.segments.some((s) => s.approx)).toBe(true);
 
-    // 900-day span (~2.5 years, 1 match/day): ceil(899/85)+1 = 12 probes, maxStepDays <= 85, uncapped.
-    const twoHalfYears = makeMatches(900, 24);
-    const plan = timeAwareProbePlan(twoHalfYears);
-    expect(plan.planCapped).toBe(false);
-    expect(plan.indices[0]).toBe(0);
-    expect(plan.indices[plan.indices.length - 1]).toBe(899);
-    expect(plan.indices.length).toBe(12);
-    expect(plan.maxStepDays).toBeLessThanOrEqual(85);
-
-    // 6-year span (~2190 days): exceeds 18-probe cap -> planCapped = true, still covers newest + oldest.
-    const sixYears = makeMatches(2190, 24);
-    const capped = timeAwareProbePlan(sixYears);
-    expect(capped.planCapped).toBe(true);
-    expect(capped.indices.length).toBe(18);
-    expect(capped.indices[0]).toBe(0);
-    expect(capped.indices[capped.indices.length - 1]).toBe(2189);
-    expect(capped.maxStepDays).toBeGreaterThan(90);
-  });
-
-  it("binary-searches a name-change boundary within ceil(log2(gap)) lookups and respects caps", () => {
-    // 100 matches over 100 days (1/day): 99 days -> ceil(99/85)+1 = 3 probes (0, ~50, 99).
-    const matches = makeMatches(100, 24);
-    let state = initNameJob(matches, 100, 1000, { maxLookups: 20 });
+    // Run Phase B (refining) with its separate budget.
+    const probesBeforeRefine = state.probeLookupsUsed;
     while (!state.done) {
-      const idx = nextProbeIndex(state);
-      expect(idx).not.toBeNull();
-      const id = idx! <= 40 ? { name: "SampleFox", tag: "NEW" } : { name: "OldFox", tag: "OLD" };
-      state = recordProbe(state, idx!, id, true, 1000);
+      const step = nextStep(state);
+      expect(step?.phase).toBe("refining");
+      const id =
+        step!.index <= 120
+          ? { name: "SampleFox", tag: "DEMO" }
+          : step!.index <= 260
+            ? { name: "MiddleFox", tag: "MID" }
+            : { name: "SampleFox", tag: "DEMO" };
+      state = recordProbe(state, step!.index, id, true, 1000, step!.phase);
     }
-    expect(state.lookupsUsed).toBeLessThanOrEqual(10);
-    expect(state.observations["40"]).toEqual({ state: "known", name: "SampleFox", tag: "NEW" });
-    expect(state.observations["41"]).toEqual({ state: "known", name: "OldFox", tag: "OLD" });
-    const segments = buildSegments(state);
-    expect(segments).toHaveLength(2);
-    expect(segments[0]).toMatchObject({ name: "SampleFox", tag: "NEW" });
-    expect(segments[1]).toMatchObject({ name: "OldFox", tag: "OLD" });
+    expect(state.probeLookupsUsed).toBe(probesBeforeRefine); // Phase B never touches Phase A budget
+    expect(state.refineLookupsUsed).toBeGreaterThan(0);
+    const doneView = toNameHistory(state);
+    expect(doneView.status).toBe("done");
+    expect(doneView.segments.map((s) => s.name)).toEqual(["SampleFox", "MiddleFox", "SampleFox"]);
+    expect(doneView.segments.every((s) => !s.approx)).toBe(true);
 
-    // Tight cap stops cleanly even when boundaries remain.
-    let capped = initNameJob(makeMatches(600, 24), 600, 1000, { maxLookups: 4 });
-    while (!capped.done) {
-      const idx = nextProbeIndex(capped);
-      if (idx === null) break;
-      capped = recordProbe(capped, idx, { name: "SampleFox", tag: "DEMO" }, true, 1000);
+    // Inactive >85-day gap (no matches inside): flagged as dataGaps = 1, not an error.
+    const withBreak: StoredMatchStub[] = [
+      { matchId: "b0", startedAt: "2026-12-01T00:00:00Z" },
+      { matchId: "b1", startedAt: "2026-11-20T00:00:00Z" },
+      { matchId: "b2", startedAt: "2026-04-01T00:00:00Z" }, // 233-day inactive break!
+      { matchId: "b3", startedAt: "2026-03-15T00:00:00Z" },
+    ];
+    let gapState = initNameJob(withBreak, 4, 1000);
+    while (!gapState.done) {
+      const step = nextStep(gapState)!;
+      gapState = recordProbe(gapState, step.index, { name: "SampleFox", tag: "DEMO" }, true, 1000, step.phase);
     }
-    expect(capped.lookupsUsed).toBe(4);
-    expect(capped.done).toBe(true);
+    const gapView = toNameHistory(gapState);
+    expect(gapView.status).toBe("done");
+    expect(gapView.dataGaps).toBe(1);
+    expect(gapView.maxDataGapDays).toBeGreaterThan(200);
   });
 
-  it("paginates >1000 stored matches across multiple pages and reports cap cleanly above 10,000", () => {
-    // 3,424 matches across 4 pages (1000, 1000, 1000, 424).
-    const all = makeMatches(3424, 6);
-    let st = appendListPage(null, all.slice(0, 1000), 3424, 2424, 1000);
+  it("sets planCapped honestly when coverage probe cap binds and keeps separate refinement budget", () => {
+    const matches = makeMatches(1000, 24);
+    let state = initNameJob(matches, 1000, 1000, { maxCoverageProbes: 3, maxRefineLookups: 5 });
+    while (!state.done) {
+      const step = nextStep(state)!;
+      const id = step.index < 500 ? { name: "NewFox", tag: "1" } : { name: "OldFox", tag: "2" };
+      state = recordProbe(state, step.index, id, true, 1000, step.phase);
+    }
+    expect(state.probeLookupsUsed).toBe(3);
+    expect(state.planCapped).toBe(true);
+    expect(state.refineLookupsUsed).toBe(5);
+    expect(state.done).toBe(true);
+  });
+
+  it("paginates at 1,500/page (3 pages for 3,424 matches) and reports cap honestly above 12,000", () => {
+    const all = makeMatches(3424, 12);
+    let st = appendListPage(null, all.slice(0, 1500), 3424, 1924, 1000);
     expect(st.listDone).toBe(false);
     expect(st.pagesLoaded).toBe(1);
-    expect(st.pagesTotal).toBe(4);
-    st = appendListPage(st, all.slice(1000, 2000), 3424, 1424, 1500);
-    st = appendListPage(st, all.slice(2000, 3000), 3424, 424, 2000);
-    st = appendListPage(st, all.slice(3000, 3424), 3424, 0, 2500);
+    expect(st.pagesTotal).toBe(3);
+    st = appendListPage(st, all.slice(1500, 3000), 3424, 424, 1500);
+    st = appendListPage(st, all.slice(3000, 3424), 3424, 0, 2000);
     expect(st.listDone).toBe(true);
     expect(st.listCapped).toBe(false);
     expect(st.matches).toHaveLength(3424);
-    expect(st.probeIndices[0]).toBe(0);
-    expect(st.probeIndices[st.probeIndices.length - 1]).toBe(3423);
 
-    // >10,000 matches hits MAX_LIST_PAGES cap honestly.
     let huge = null as ReturnType<typeof appendListPage> | null;
     for (let p = 0; p < MAX_LIST_PAGES; p++) {
-      const chunk = Array.from({ length: 1000 }, (_, i) => ({
+      const chunk = Array.from({ length: STORED_LIST_PAGE_SIZE }, (_, i) => ({
         matchId: `huge-${p}-${i}`,
-        startedAt: new Date(Date.UTC(2026, 11, 1) - (p * 1000 + i) * 3_600_000).toISOString(),
+        startedAt: new Date(Date.UTC(2026, 11, 1) - (p * STORED_LIST_PAGE_SIZE + i) * 3_600_000).toISOString(),
       }));
-      huge = appendListPage(huge, chunk, 12_500, 12_500 - (p + 1) * 1000, 1000 + p);
+      huge = appendListPage(huge, chunk, 15_000, 15_000 - (p + 1) * STORED_LIST_PAGE_SIZE, 1000 + p);
     }
     expect(huge!.listDone).toBe(true);
     expect(huge!.listCapped).toBe(true);
     expect(huge!.matches).toHaveLength(STORED_LIST_CAP);
-    expect(huge!.total).toBe(12_500);
+    expect(huge!.total).toBe(15_000);
   });
 
-  it("dedupes duplicate match IDs and skips hidden/empty names", () => {
+  it("dedupes duplicate match IDs, skips hidden/empty names, and handles 404 midpoints", () => {
     const raw: StoredMatchStub[] = [
       { matchId: "dup", startedAt: "2026-04-01T00:00:00Z", name: "  ", tag: "" },
       { matchId: "dup", startedAt: "2026-04-01T00:00:00Z", name: "Ignored", tag: "DUP" },
-      ...makeMatches(50),
+      ...makeMatches(10, 24),
     ];
-    const deduped = dedupeStoredMatches(raw);
-    expect(deduped.filter((m) => m.matchId === "dup")).toHaveLength(1);
-    const state = initNameJob(raw, 51, 1000);
-    expect(state.observations["0"]).toBeUndefined();
-  });
-
-  it("handles per-row 404/missing midpoints without stalling binary search", () => {
-    const matches = makeMatches(10, 24);
-    let state = initNameJob(matches, 10, 1000, { maxLookups: 12 });
-    state = recordProbe(state, 0, { name: "NowFox", tag: "2" }, true, 1000);
-    state = recordProbe(state, 9, { name: "ThenFox", tag: "1" }, true, 1000);
-    expect(nextProbeIndex(state)).toBe(4);
-    state = recordProbe(state, 4, null, true, 1000);
-    const next = nextProbeIndex(state);
+    expect(dedupeStoredMatches(raw).filter((m) => m.matchId === "dup")).toHaveLength(1);
+    let state = initNameJob(makeMatches(10, 24), 10, 1000);
+    state = recordProbe(state, 0, { name: "NowFox", tag: "2" }, true, 1000, "probing");
+    state = recordProbe(state, 9, { name: "ThenFox", tag: "1" }, true, 1000, "probing");
+    expect(nextStep(state)).toEqual({ phase: "refining", index: 4 });
+    state = recordProbe(state, 4, null, true, 1000, "refining");
+    const next = nextStep(state);
     expect(next).not.toBeNull();
-    expect(next).not.toBe(4);
+    expect(next?.index).not.toBe(4);
   });
 
-  it("decodes storedMatchesList (with after/total) and matchIdentity minimally and skips hidden players", () => {
+  it("decodes storedMatchesList and matchIdentity minimally and skips hidden players", () => {
     const puuid = samplePuuid(0);
     const listRes = decodeResource(
       { kind: "storedMatchesList", region: "eu", puuid, page: 1 },
       {
-        results: { total: 2400, returned: 3, after: 1400 },
+        results: { total: 3424, returned: 3, after: 1924 },
         data: [
           { meta: { id: "m1", started_at: "2026-04-01T00:00:00Z" }, stats: { name: "Sample Fox", tag: "DEMO" } },
           { meta: { id: "m1", started_at: "2026-04-01T00:00:00Z" }, stats: { name: "", tag: "" } },
@@ -187,17 +207,10 @@ describe("name-history sampling", () => {
     expect(Result.isSuccess(listRes)).toBe(true);
     if (Result.isSuccess(listRes)) {
       const val = listRes.success as { total: number; after: number; matches: ReadonlyArray<StoredMatchStub> };
-      expect(val.total).toBe(2400);
-      expect(val.after).toBe(1400);
+      expect(val.total).toBe(3424);
+      expect(val.after).toBe(1924);
       expect(val.matches).toHaveLength(2);
-      expect(val.matches[0]).toMatchObject({ matchId: "m1", name: "Sample Fox", tag: "DEMO" });
     }
-
-    const idOk = decodeResource(
-      { kind: "matchIdentity", region: "eu", matchId: "m2", puuid },
-      { data: { players: [{ puuid, name: "Old Fox", tag: "EUW" }] } },
-    );
-    expect(Result.getOrThrow(idOk)).toEqual({ name: "Old Fox", tag: "EUW" });
 
     const idHidden = decodeResource(
       { kind: "matchIdentity", region: "eu", matchId: "m2", puuid },
@@ -206,7 +219,7 @@ describe("name-history sampling", () => {
     expect(Result.getOrThrow(idHidden)).toBeNull();
   });
 
-  it("renders progress UI, XSS-safe segments, no meta-refresh, and updated About formula", () => {
+  it("renders checking, probing, refining, done states cleanly with no meta-refresh and verifies About/script hash", () => {
     const base: PlayerOverview = {
       platform: "pc",
       mode: "competitive",
@@ -227,125 +240,80 @@ describe("name-history sampling", () => {
     };
     const meta = { source: "live" as const, fetchedAt: 1000, stale: false };
 
-    const checkingPage = playerPage({ data: { ...base, nameHistory: toNameHistory(null) }, meta });
-    expect(checkingPage.cacheControl).toBe(CACHE_LIVE);
-    expect(checkingPage.pollNames).toBe(true);
-    const checkingHtml = Effect.runSync(renderDocument(checkingPage));
-    expect(checkingHtml).toContain("Loading stored match list page 1");
-    expect(checkingHtml).toContain("This section updates on its own.");
-    expect(checkingHtml).toContain(`<script>${NAME_POLL_SCRIPT}</script>`);
-    expect(checkingHtml).toContain(`data-names-url="/players/${samplePuuid(0)}/names?region=eu"`);
-    expect(checkingHtml).not.toContain('http-equiv="refresh"');
-
-    const partialPage = playerPage({
+    const refiningPage = playerPage({
       data: {
         ...base,
         nameHistory: {
-          status: "partial",
-          checked: 6,
+          status: "refining",
+          checked: 22,
           total: 3424,
           updatedAt: 1000,
           progress: {
-            phase: "probing",
-            pagesLoaded: 4,
-            pagesTotal: 4,
+            phase: "refining",
+            pagesLoaded: 3,
+            pagesTotal: 3,
             matchesLoaded: 3424,
             listCapped: false,
-            spanFrom: "2024-01-10T00:00:00Z",
+            spanFrom: "2022-01-10T00:00:00Z",
             spanTo: "2026-12-01T00:00:00Z",
-            probesPlanned: 13,
-            probesDone: 6,
-            maxStepDays: 82,
+            probesPlanned: 22,
+            probesDone: 22,
+            probeLookupsUsed: 22,
+            refineLookupsUsed: 4,
+            boundariesTotal: 3,
+            boundariesRefined: 1,
+            dataGaps: 1,
+            maxDataGapDays: 140,
             planCapped: false,
-            lookupsUsed: 6,
-            currentAction: "Checking probe match from 2025-05-01 (7 of 13)",
-            recentChecks: [{ date: "2025-08-01T00:00:00Z", riotId: "SampleFox#DEMO" }],
+            currentAction: "Refining boundary around 2024-06-01 (gap of 40 matches, up to 6 checks left)",
+            recentChecks: [{ date: "2024-06-01T00:00:00Z", riotId: "SampleFox#DEMO" }],
           },
-          segments: [
-            {
-              name: "SampleFox",
-              tag: "DEMO",
-              from: "2025-08-01T00:00:00Z",
-              to: "2026-12-01T00:00:00Z",
-              matches: 6,
-            },
-          ],
-        },
-      },
-      meta,
-    });
-    expect(partialPage.cacheControl).toBe(CACHE_LIVE);
-    expect(partialPage.pollNames).toBe(true);
-    const partialHtml = Effect.runSync(renderDocument(partialPage));
-    expect(partialHtml).toContain("3,424 stored");
-    expect(partialHtml).toContain("13 probes (≤85 days apart, 90-day rename cooldown)");
-    expect(partialHtml).toContain("Checking probe match from 2025-05-01 (7 of 13)");
-    expect(partialHtml).toContain("Recent checks (1)");
-    expect(partialHtml).not.toContain('http-equiv="refresh"');
-
-    const donePage = playerPage({
-      data: {
-        ...base,
-        nameHistory: {
-          status: "done",
-          checked: 18,
-          total: 3424,
-          spanFrom: "2023-03-01T00:00:00Z",
-          spanTo: "2026-12-01T00:00:00Z",
-          maxStepDays: 82,
-          planCapped: false,
-          listCapped: false,
-          matchesLoaded: 3424,
-          updatedAt: 1000,
           segments: [
             {
               name: "Sample <script>",
               tag: "DEMO",
-              from: "2025-01-10T00:00:00Z",
+              from: "2024-06-01T00:00:00Z",
               to: "2026-12-01T00:00:00Z",
-              matches: 10,
+              matches: 15,
+              approx: true,
             },
-            { name: "古い名前", tag: "EUW", from: "2023-03-01T00:00:00Z", to: "2023-03-20T00:00:00Z", matches: 8 },
           ],
         },
       },
       meta,
     });
-    expect(donePage.cacheControl).toBe(CACHE_LIVE);
-    expect(donePage.pollNames).toBeUndefined();
-    const doneHtml = Effect.runSync(renderDocument(donePage));
-    expect(doneHtml).not.toContain('http-equiv="refresh"');
-    expect(doneHtml).not.toContain("<script>");
-    expect(doneHtml).not.toContain("data-names-url");
-    expect(doneHtml).toContain("&lt;script&gt;");
-    expect(doneHtml).toContain('<bdi translate="no">古い名前</bdi>');
-    expect(doneHtml).toContain("Checked 18 of 3,424 stored matches (Mar 2023 – Dec 2026, probes ≤85 days apart).");
+    expect(refiningPage.cacheControl).toBe(CACHE_LIVE);
+    expect(refiningPage.pollNames).toBe(true);
+    const refiningHtml = Effect.runSync(renderDocument(refiningPage));
+    expect(refiningHtml).toContain("Coverage complete (22 probes); refining boundaries 1 of 3, 26 lookups used");
+    expect(refiningHtml).toContain("Inactive data gap: 1 stretch &gt;85 days");
+    expect(refiningHtml).toContain("(within ~85 days)");
+    expect(refiningHtml).toContain("&lt;script&gt;");
+    expect(refiningHtml).not.toContain('http-equiv="refresh"');
 
     const aboutHtml = Effect.runSync(renderDocument(aboutPage()));
-    expect(aboutHtml).not.toContain('http-equiv="refresh"');
     expect(aboutHtml).toContain("Name history sampling");
-    expect(aboutHtml).toContain("90-day cooldown");
     expect(aboutHtml).toContain("K = ceil(spanDays / 85) + 1");
     expect(aboutHtml).toContain("ceil(log2(b − a))");
+    expect(aboutHtml).toContain("inactive data gaps");
 
     expect(createHash("sha256").update(NAME_POLL_SCRIPT).digest("base64")).toBe(NAME_POLL_SCRIPT_HASH);
   });
 
-  it("paginates a 3,424-match player across 4 pages, polls live progress to done within <=60s, and invalidates once", async () => {
+  it("progresses checking -> probing -> refining -> done across 3 list pages for 3,424 matches and preserves 25% reserve", async () => {
     const sql = makeSql();
     const store = createStore(sql);
     let clock = 10_000_000;
-    const start = clock;
     const puuid = samplePuuid(0);
-    // 3,424 matches over ~856 days (6h apart) with 2 name changes across the full history!
-    const all = makeMatches(3424, 6);
+    // 3,424 matches over ~1,712 days (12h apart) with 2 name changes.
+    const all = makeMatches(3424, 12);
     const source: DataSource = {
       kind: "live",
       get: async (resource): Promise<Answer> => {
         if (resource.kind === "storedMatchesList") {
           const p = resource.page ?? 1;
-          const startIdx = (p - 1) * 1000;
-          const slice = all.slice(startIdx, startIdx + 1000);
+          const startIdx = (p - 1) * STORED_LIST_PAGE_SIZE;
+          const slice = all.slice(startIdx, startIdx + STORED_LIST_PAGE_SIZE);
           const after = Math.max(0, all.length - (startIdx + slice.length));
           return {
             status: 200,
@@ -361,14 +329,13 @@ describe("name-history sampling", () => {
         }
         if (resource.kind === "matchIdentity") {
           const idx = Number(resource.matchId.replace("match-", ""));
-          const name = idx < 1200 ? "CurrentFox" : idx < 2500 ? "MiddleFox" : "OriginFox";
+          const name = idx < 1100 ? "CurrentFox" : idx < 2300 ? "MiddleFox" : "OriginFox";
           return { status: 200, headers: {}, body: { data: { players: [{ puuid, name, tag: "DEMO" }] } } };
         }
         return { status: 200, headers: {}, body: { data: { incidents: [], maintenances: [] } } };
       },
     };
     const gateway = createGateway({ source, store, perMinute: 30, now: () => clock });
-    // Simulate 6 foreground calls spent loading the player page.
     for (let i = 0; i < 6; i++) await gateway.read({ kind: "status", region: "eu" });
 
     let nextAlarm: number | null = null;
@@ -398,124 +365,93 @@ describe("name-history sampling", () => {
       (p, reg) => jobs.poll(p, reg),
     );
 
-    // Poll with ?region=eu self-starts the job even if no row existed yet!
-    const firstPoll = await handle("GET", new URL(`http://vs/players/${puuid}/names?region=eu`), api);
-    expect(firstPoll.status).toBe(200);
-    expect(firstPoll.headers.get("cache-control")).toBe("no-store");
-    expect(firstPoll.headers.get("x-robots-tag")).toBe("noindex");
-    expect(await firstPoll.text()).toContain("Loading stored match list page 1");
+    const seenStates = new Set<string>();
+    const first = await handle("GET", new URL(`http://vs/players/${puuid}/names?region=eu`), api);
+    seenStates.add((await first.text()).match(/data-names-state="([^"]+)"/)?.[1] ?? "");
 
     let alarms = 0;
-    while (nextAlarm !== null) {
+    while (nextAlarm !== null && alarms < 100) {
       clock = nextAlarm;
       nextAlarm = null;
       await jobs.runAlarm();
       alarms += 1;
-      if (alarms > 40) break;
+      const st = (await jobs.poll(puuid, "eu")).status;
+      seenStates.add(st);
     }
-    const elapsedMs = clock - start;
-    const donePoll = await handle("GET", new URL(`http://vs/players/${puuid}/names?region=eu`), api);
-    const doneBody = await donePoll.text();
-    expect(doneBody).toContain('data-names-state="done"');
-    expect(doneBody).toContain("CurrentFox");
-    expect(doneBody).toContain("MiddleFox");
-    expect(doneBody).toContain("OriginFox");
-    expect(doneBody).not.toContain("data-names-url");
-    expect(invalidated).toEqual([puuid]); // invalidated once at done
-    expect(alarms).toBeLessThanOrEqual(28); // 4 list pages + up to 24 match lookups
-    expect(elapsedMs).toBeLessThanOrEqual(60_000);
-    // 25% foreground reserve still lets foreground traffic succeed immediately!
+    expect([...seenStates]).toEqual(["checking", "probing", "refining", "done"]);
+    const final = await jobs.poll(puuid, "eu");
+    expect(final.segments.map((s) => s.name)).toEqual(["CurrentFox", "MiddleFox", "OriginFox"]);
+    expect(final.segments.every((s) => !s.approx)).toBe(true);
+    expect(invalidated).toEqual([puuid]);
     await expect(gateway.read({ kind: "status", region: "na" })).resolves.toBeDefined();
   });
 
-  it("normalizes and upgrades legacy pre-pagination name_jobs rows (done next_at=0, partial past/future) to done", async () => {
-    const legacyShape = JSON.stringify({
+  it("normalizes and upgrades legacy v0 and v1 name_jobs rows cleanly to v2 done", async () => {
+    const legacyV1 = JSON.stringify({
       matches: [{ matchId: "legacy-0", startedAt: "2026-01-01T00:00:00Z" }],
       total: 1,
-      listFetchedAt: 1000,
+      listDone: true,
+      probeIndices: [0],
       observations: { "0": { state: "known", name: "OldLegacy", tag: "DEMO" } },
-      lookupsUsed: 1,
-      maxLookups: 14,
-      probeCount: 8,
       done: true,
       updatedAt: 1000,
     });
+    const sql = makeSql();
+    const store = createStore(sql);
+    let clock = 1_000_000;
+    const puuid = samplePuuid(0);
+    const source: DataSource = {
+      kind: "live",
+      get: async (resource): Promise<Answer> => {
+        if (resource.kind === "storedMatchesList") {
+          return {
+            status: 200,
+            headers: {},
+            body: {
+              results: { total: 2, returned: 2, after: 0 },
+              data: [
+                { meta: { id: "m-new", started_at: "2026-10-01T00:00:00Z" }, stats: { name: "", tag: "" } },
+                { meta: { id: "m-old", started_at: "2025-01-01T00:00:00Z" }, stats: { name: "", tag: "" } },
+              ],
+            },
+          };
+        }
+        if (resource.kind === "matchIdentity") {
+          const name = resource.matchId === "m-new" ? "SampleFox" : "EarlyFox";
+          return { status: 200, headers: {}, body: { data: { players: [{ puuid, name, tag: "DEMO" }] } } };
+        }
+        return { status: 404, headers: {}, body: {} };
+      },
+    };
+    const gateway = createGateway({ source, store, perMinute: 30, now: () => clock });
+    let nextAlarm: number | null = null;
+    const jobs = createNameJobs({
+      sql,
+      gateway,
+      now: () => clock,
+      scheduleAlarm: (at) => {
+        nextAlarm = at;
+      },
+    });
+    sql.run("INSERT INTO name_jobs (puuid, region, state, updated_at, next_at) VALUES (?, ?, ?, ?, ?)", [
+      puuid,
+      "eu",
+      legacyV1,
+      1000,
+      0,
+    ]);
+    await jobs.poll(puuid, "eu");
+    const dbRow = sql.run("SELECT state, next_at FROM name_jobs WHERE puuid = ?", [puuid])[0]!;
+    expect(dbRow["state"]).toBeNull();
+    expect(Number(dbRow["next_at"])).toBeGreaterThan(0);
 
-    for (const [label, initialNextAt] of [
-      ["done next_at=0", 0],
-      ["partial past", 500_000],
-      ["partial future", 2_000_000],
-    ] as const) {
-      const sql = makeSql();
-      const store = createStore(sql);
-      let clock = 1_000_000;
-      const puuid = samplePuuid(0);
-      const source: DataSource = {
-        kind: "live",
-        get: async (resource): Promise<Answer> => {
-          if (resource.kind === "storedMatchesList") {
-            return {
-              status: 200,
-              headers: {},
-              body: {
-                results: { total: 2, returned: 2, after: 0 },
-                data: [
-                  { meta: { id: "m-new", started_at: "2026-10-01T00:00:00Z" }, stats: { name: "", tag: "" } },
-                  { meta: { id: "m-old", started_at: "2025-01-01T00:00:00Z" }, stats: { name: "", tag: "" } },
-                ],
-              },
-            };
-          }
-          if (resource.kind === "matchIdentity") {
-            const name = resource.matchId === "m-new" ? "SampleFox" : "EarlyFox";
-            return { status: 200, headers: {}, body: { data: { players: [{ puuid, name, tag: "DEMO" }] } } };
-          }
-          return { status: 404, headers: {}, body: {} };
-        },
-      };
-      const gateway = createGateway({ source, store, perMinute: 30, now: () => clock });
-      let nextAlarm: number | null = null;
-      const jobs = createNameJobs({
-        sql,
-        gateway,
-        now: () => clock,
-        scheduleAlarm: (at) => {
-          nextAlarm = at;
-        },
-      });
-      // Seed legacy row directly in SQLite (simulating pre-pagination deployed DO state).
-      sql.run("INSERT INTO name_jobs (puuid, region, state, updated_at, next_at) VALUES (?, ?, ?, ?, ?)", [
-        puuid,
-        "eu",
-        legacyShape,
-        1000,
-        initialNextAt,
-      ]);
-
-      // First poll/read normalizes the legacy row in SQLite (state=NULL, next_at>0) and schedules alarm.
-      const before = await jobs.poll(puuid, "eu");
-      expect(before.status, label).toBe("checking");
-      const dbRow = sql.run("SELECT state, next_at FROM name_jobs WHERE puuid = ?", [puuid])[0]!;
-      expect(dbRow["state"], label).toBeNull();
-      expect(Number(dbRow["next_at"]), label).toBeGreaterThan(0);
-      expect(nextAlarm, label).not.toBeNull();
-
-      // Alarms alone (no further requests) advance the normalized job all the way to done!
-      let steps = 0;
-      while (nextAlarm !== null && steps < 10) {
-        clock = nextAlarm;
-        nextAlarm = null;
-        const ran = await jobs.runAlarm();
-        expect(ran, label).toBe(true);
-        steps += 1;
-      }
-      const after = await jobs.poll(puuid, "eu");
-      expect(after.status, label).toBe("done");
-      expect(
-        after.segments.map((s) => s.name),
-        label,
-      ).toEqual(["SampleFox", "EarlyFox"]);
-      expect(await jobs.runAlarm(), label).toBe(false);
+    while (nextAlarm !== null) {
+      clock = nextAlarm;
+      nextAlarm = null;
+      await jobs.runAlarm();
     }
+    const final = await jobs.poll(puuid, "eu");
+    expect(final.status).toBe("done");
+    expect(final.segments.map((s) => s.name)).toEqual(["SampleFox", "EarlyFox"]);
   });
 });

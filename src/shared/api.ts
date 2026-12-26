@@ -195,6 +195,7 @@ export interface NameHistorySegment {
   readonly from: string;
   readonly to: string;
   readonly matches: number;
+  readonly approx?: boolean;
 }
 
 export interface NameHistoryProgress {
@@ -207,21 +208,26 @@ export interface NameHistoryProgress {
   readonly spanTo?: string;
   readonly probesPlanned: number;
   readonly probesDone: number;
-  readonly maxStepDays: number;
+  readonly probeLookupsUsed: number;
+  readonly refineLookupsUsed: number;
+  readonly boundariesTotal: number;
+  readonly boundariesRefined: number;
+  readonly dataGaps: number;
+  readonly maxDataGapDays: number;
   readonly planCapped: boolean;
-  readonly lookupsUsed: number;
   readonly currentAction: string;
   readonly recentChecks: ReadonlyArray<{ readonly date: string; readonly riotId: string | null }>;
 }
 
 export interface NameHistory {
-  readonly status: "checking" | "partial" | "done" | "empty";
+  readonly status: "checking" | "probing" | "refining" | "done" | "empty";
   readonly segments: ReadonlyArray<NameHistorySegment>;
   readonly checked: number;
   readonly total: number;
   readonly spanFrom?: string;
   readonly spanTo?: string;
-  readonly maxStepDays?: number;
+  readonly dataGaps?: number;
+  readonly maxDataGapDays?: number;
   readonly planCapped?: boolean;
   readonly listCapped?: boolean;
   readonly matchesLoaded?: number;

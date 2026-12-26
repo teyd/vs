@@ -243,11 +243,15 @@ const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOv
     ranked && ratingChart(h, rows),
   ]);
 };
-const nameRange = (from: string, to: string): string => {
+const nameRange = (from: string, to: string, approx?: boolean): string => {
   const a = formatMonthYear(from);
   const b = formatMonthYear(to);
-  return a === b ? `seen in matches in ${a}` : `seen in matches between ${a} and ${b}`;
+  const base = a === b ? `seen in matches in ${a}` : `seen in matches between ${a} and ${b}`;
+  return approx ? `${base} (within ~85 days)` : base;
 };
+
+const isActiveNameState = (status?: NameHistory["status"]): boolean =>
+  status === "checking" || status === "probing" || status === "refining";
 
 const spanText = (from?: string, to?: string): string => {
   if (!from || !to) return "";
@@ -265,17 +269,20 @@ const progressView = (h: H, history: NameHistory): Child => {
       ? p.pagesLoaded === 0
         ? "Loading stored match list..."
         : `Page ${p.pagesLoaded} of ${p.pagesTotal} (${formatNumber(p.matchesLoaded)} of ${formatNumber(history.total)} loaded)`
-      : `${formatNumber(p.matchesLoaded)}${p.listCapped ? ` newest of ${formatNumber(history.total)}` : ""} stored${span ? ` (${span})` : ""}`;
+      : `${formatNumber(p.matchesLoaded)}${p.listCapped ? ` newest of ${formatNumber(history.total)}` : ""} stored (${p.pagesLoaded} page${p.pagesLoaded === 1 ? "" : "s"}${span ? `, ${span}` : ""})`;
   const planText =
-    p.probesPlanned > 0
-      ? p.planCapped
-        ? `${p.probesPlanned} probes (~${p.maxStepDays} days apart; gaps over 90 days may miss names)`
-        : `${p.probesPlanned} probes (${p.maxStepDays <= 85 ? "≤85" : `~${p.maxStepDays}`} days apart, 90-day rename cooldown)`
-      : "Planned once match list loads";
+    p.phase === "listing"
+      ? "Planned once match list loads (≤85-day spacing, 90-day rename cooldown)"
+      : p.planCapped
+        ? `${p.probesPlanned} probes (capped; remaining >85-day gaps may miss names)`
+        : `${p.probesPlanned} probes ≤85 days apart (90-day rename cooldown)`;
+  const totalLookups = p.probeLookupsUsed + p.refineLookupsUsed;
   const doneText =
-    p.probesPlanned > 0
-      ? `${p.probesDone} of ${p.probesPlanned} probes done, ${p.lookupsUsed} match lookup${p.lookupsUsed === 1 ? "" : "s"} used`
-      : "Waiting for match list";
+    p.phase === "listing"
+      ? "Waiting for match list"
+      : p.phase === "refining"
+        ? `Coverage complete (${p.probesDone} probes); refining boundaries ${p.boundariesRefined} of ${p.boundariesTotal}, ${totalLookups} lookup${totalLookups === 1 ? "" : "s"} used`
+        : `${p.probesDone} of ${p.probesPlanned} probes, ${totalLookups} lookup${totalLookups === 1 ? "" : "s"} used${p.boundariesTotal > 0 ? `, ${p.boundariesTotal} rename boundar${p.boundariesTotal === 1 ? "y" : "ies"} queued` : ""}`;
   return h.div.children([
     h.dl.children([
       h.dt("Matches"),
@@ -287,6 +294,10 @@ const progressView = (h: H, history: NameHistory): Child => {
       h.dt("Current"),
       h.dd(p.currentAction),
     ]),
+    p.dataGaps > 0 &&
+      h.p(
+        `Inactive data gap${p.dataGaps === 1 ? "" : "s"}: ${p.dataGaps} stretch${p.dataGaps === 1 ? "" : "es"} >85 days with no stored matches (longest ${p.maxDataGapDays} days).`,
+      ),
     p.recentChecks.length > 0 &&
       h.details.children([
         h.summary(`Recent checks (${p.recentChecks.length})`),
@@ -306,19 +317,21 @@ const progressView = (h: H, history: NameHistory): Child => {
 export const nameHistorySection = (h: H, puuid: string, history: NameHistory, region?: string): Child => {
   const checked = formatNumber(history.checked);
   const total = formatNumber(history.total);
-  const active = history.status === "checking" || history.status === "partial";
+  const active = isActiveNameState(history.status);
   const pollUrl = `/players/${puuid}/names${region ? `?region=${region}` : ""}`;
   const span = spanText(history.spanFrom, history.spanTo);
-  const stepNote = history.planCapped
-    ? `probes ~${history.maxStepDays} days apart; gaps over 90 days may miss names`
-    : "probes ≤85 days apart";
+  const stepNote = history.planCapped ? "probe cap reached" : "probes ≤85 days apart";
   const capNote =
     history.listCapped && history.matchesLoaded
       ? ` Covered newest ${formatNumber(history.matchesLoaded)} of ${total} stored matches.`
       : "";
+  const gapNote =
+    history.dataGaps && history.dataGaps > 0
+      ? ` ${history.dataGaps} inactive gap${history.dataGaps === 1 ? "" : "s"} >85 days (longest ${history.maxDataGapDays} days) cannot rule out changes.`
+      : "";
   const caveat = history.planCapped
-    ? "Names before the first stored match, in sparse gaps, or between capped probes can be missed."
-    : "Names before the first stored match or in sparse match gaps can be missed.";
+    ? "Names before the first stored match, during inactive gaps, or beyond the probe cap can be missed."
+    : "Names before the first stored match or during inactive stretches >85 days can be missed.";
   return h.section
     .attr("aria-labelledby", "names")
     .attr("data-names-state", history.status)
@@ -341,22 +354,24 @@ export const nameHistorySection = (h: H, puuid: string, history: NameHistory, re
                 history.segments.map((seg) =>
                   h.tr.children([
                     h.td.children([riotName(h, seg.name), h.span.attr("translate", "no").children(`#${seg.tag}`)]),
-                    h.td(nameRange(seg.from, seg.to)),
+                    h.td(nameRange(seg.from, seg.to, seg.approx)),
                   ]),
                 ),
               ),
             ]),
       active
         ? h.p(
-            history.checked > 0
-              ? `Checked ${checked} of ${total} stored matches so far. This section updates on its own.`
-              : "Checking stored matches for past Riot IDs. This section updates on its own.",
+            history.status === "refining"
+              ? `All covered names found (${checked} of ${total} stored matches checked); refining rename dates. This section updates on its own.`
+              : history.checked > 0
+                ? `Checked ${checked} of ${total} stored matches so far. This section updates on its own.`
+                : "Checking stored matches for past Riot IDs. This section updates on its own.",
           )
         : history.status === "done" &&
           h.p(
-            history.segments.length === 1
+            history.segments.length === 1 && !history.dataGaps && !history.planCapped
               ? `No name changes seen in ${checked} of ${total} stored matches checked${span ? ` (${span}, ${stepNote})` : ""}.${capNote} ${caveat}`
-              : `Checked ${checked} of ${total} stored matches${span ? ` (${span}, ${stepNote})` : ""}.${capNote} ${caveat}`,
+              : `Checked ${checked} of ${total} stored matches${span ? ` (${span}, ${stepNote})` : ""}.${capNote}${gapNote} ${caveat}`,
           ),
     ]);
 };
@@ -379,7 +394,7 @@ export const playerPage = ({ data, meta }: Read<PlayerOverview>): Page => {
           : show(value),
       ]);
   };
-  const checkingNames = data.nameHistory?.status === "checking" || data.nameHistory?.status === "partial";
+  const checkingNames = isActiveNameState(data.nameHistory?.status);
   return {
     status: 200,
     title: `${riotId} – ${(data.modes ?? MODES)[data.mode] ?? data.mode} stats`,
