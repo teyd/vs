@@ -7,7 +7,7 @@ import { aboutPage } from "../src/server/pages/about.ts";
 import { homePage } from "../src/server/pages/home.ts";
 import { renderDocument } from "../src/server/pages/layout.ts";
 import { premierForm } from "../src/server/pages/premier.ts";
-import { CACHE_STATIC, STYLE_HASH } from "../src/server/pages/shell.ts";
+import { CACHE_STATIC, NAME_POLL_SCRIPT_HASH, STYLE_HASH } from "../src/server/pages/shell.ts";
 
 export const ROBOTS_TXT = `User-agent: *
 Disallow: /players/
@@ -20,7 +20,7 @@ Disallow: /status/
 `;
 
 export const HEADERS_FILE = `/*
-  Content-Security-Policy: default-src 'none'; style-src 'sha256-${STYLE_HASH}'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; style-src 'sha256-${STYLE_HASH}'; script-src 'sha256-${NAME_POLL_SCRIPT_HASH}'; connect-src 'self'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: same-origin

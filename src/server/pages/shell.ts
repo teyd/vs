@@ -72,6 +72,13 @@ footer{margin-top:3rem;border-top:1px solid #444}
 /** Precomputed SHA-256 of `STYLE` (verified by test/pages.test.ts) so cold isolates skip WebCrypto on headers. */
 export const STYLE_HASH = "fMS2p+xrhwEKcGkQ6zOoDHcNB7nzEjboboAo0kX9RU4=";
 
+/** Tiny self-stopping poller emitted only while Name history is checking/partial. Updates section in place, no reload. */
+export const NAME_POLL_SCRIPT =
+  '(()=>{let s=document.querySelector("[data-names-url]"),d=2500;if(!s)return;let u=s.dataset.namesUrl,go=()=>{fetch(u,{headers:{accept:"text/html"}}).then(r=>r.ok?r.text():Promise.reject()).then(t=>{d=2500;let x=document.createElement("div");x.innerHTML=t;let n=x.firstElementChild;if(!n)return;s.innerHTML=n.innerHTML;let st=n.dataset.namesState||"";s.dataset.namesState=st;if(st==="checking"||st==="partial")setTimeout(go,d)}).catch(()=>{d=Math.min(d*2,20000);setTimeout(go,d)})};setTimeout(go,d)})()';
+
+/** Precomputed SHA-256 of `NAME_POLL_SCRIPT` (verified by test/pages.test.ts). */
+export const NAME_POLL_SCRIPT_HASH = "IhwsxTENP+WGtKaJnoNwhc6n241VuM+hcHvvPCS0kZo=";
+
 export const NAV_HTML =
   '<header><a class="skip" href="#main">Skip to content</a><nav aria-label="Site"><ul>' +
   '<li><a href="/">Player search</a></li>' +

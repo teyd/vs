@@ -2,6 +2,7 @@
 import {
   type CachedHtml,
   type ErrorBody,
+  isPuuid,
   isRiotName,
   isRiotTag,
   NotFound,
@@ -16,6 +17,7 @@ import type { Page } from "./pages/layout.ts";
 import {
   homeErrorHtml,
   LOADING_HTML,
+  NAME_POLL_SCRIPT_HASH,
   NO_STORE,
   premierErrorHtml,
   type StaticReply,
@@ -57,7 +59,7 @@ const matchesTag = (ifNoneMatch: string, etag: string): boolean => {
 };
 
 const SECURITY_HEADERS: Readonly<Record<string, string>> = {
-  "content-security-policy": `default-src 'none'; style-src 'sha256-${STYLE_HASH}'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+  "content-security-policy": `default-src 'none'; style-src 'sha256-${STYLE_HASH}'; script-src 'sha256-${NAME_POLL_SCRIPT_HASH}'; connect-src 'self'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
   "referrer-policy": "same-origin",
@@ -233,6 +235,23 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
       if (error instanceof NotFound) return { staticReply: premierErrorHtml(first, tag, region, 404) };
       throw error;
     }
+  }
+  if (kind === "players" && parts.length === 3 && first === "names") {
+    const puuid = parts[1]!.toLowerCase();
+    if (!isPuuid(puuid)) {
+      return { staticReply: staticError({ _tag: "InvalidRequest", message: "invalid player ID" }) };
+    }
+    const history = api.nameHistory
+      ? await api.nameHistory(puuid)
+      : { status: "empty" as const, segments: [], checked: 0, total: 0, updatedAt: 0 };
+    const { renderNameHistoryFragment } = await import("./pages/player.ts");
+    return {
+      staticReply: {
+        status: 200,
+        body: renderNameHistoryFragment(puuid, history),
+        headers: { "x-robots-tag": "noindex" },
+      },
+    };
   }
   if (kind === "players" && parts.length === 3 && (first === "mastery" || first === "accolades")) {
     const hasPlatform = url.searchParams.has("platform");

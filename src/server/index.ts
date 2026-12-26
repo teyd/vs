@@ -18,6 +18,7 @@ export default {
     const api = createStatsApi(
       (query: Query) => stub.query(query, visitor),
       (htmlKey: string, route: RouteDescriptor, query: Query) => stub.checkHtml(htmlKey, route, query, visitor),
+      (puuid: string) => stub.nameHistory(puuid),
     );
     const url = new URL(request.url, "http://valstats");
     return handle(request.method, url, api, request.headers.get("if-none-match") ?? undefined, env.VS_REVISION);

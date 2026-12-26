@@ -6,6 +6,7 @@ import {
   InvalidRequest,
   type LeaderboardPage,
   type MatchDetail,
+  type NameHistory,
   NotFound,
   type Outcome,
   type PlayerOverview,
@@ -58,11 +59,13 @@ export interface StatsApi {
     route: RouteDescriptor,
     query: Query,
   ) => Promise<Exclude<SwrOutcome, { readonly ok: false }>>;
+  readonly nameHistory?: (puuid: string) => Promise<NameHistory>;
 }
 
 export const createStatsApi = (
   call: (query: Query) => Promise<Outcome>,
   checkHtml?: (htmlKey: string, route: RouteDescriptor, query: Query) => Promise<SwrOutcome>,
+  nameHistory?: (puuid: string) => Promise<NameHistory>,
 ): StatsApi => {
   const send = async <A>(query: Query): Promise<Read<A>> => {
     let outcome: Outcome;
@@ -96,5 +99,6 @@ export const createStatsApi = (
           },
         }
       : {}),
+    ...(nameHistory ? { nameHistory } : {}),
   };
 };

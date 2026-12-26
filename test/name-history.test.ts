@@ -1,6 +1,9 @@
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { Effect, Result } from "effect";
 import { describe, expect, it } from "vitest";
+import { handle } from "../src/server/app.ts";
+import { createBackend } from "../src/server/backend.ts";
 import { decodeResource } from "../src/server/decode.ts";
 import { samplePuuid } from "../src/server/fixtures.ts";
 import { createGateway } from "../src/server/gateway.ts";
@@ -17,10 +20,14 @@ import {
 } from "../src/server/name-history.ts";
 import { createNameJobs } from "../src/server/name-jobs.ts";
 import { aboutPage } from "../src/server/pages/about.ts";
-import { renderDocument } from "../src/server/pages/layout.ts";
+import { CACHE_LIVE, renderDocument } from "../src/server/pages/layout.ts";
 import { playerPage } from "../src/server/pages/player.ts";
+import { NAME_POLL_SCRIPT, NAME_POLL_SCRIPT_HASH } from "../src/server/pages/shell.ts";
+import { renderRouteHtml } from "../src/server/render-route.ts";
 import type { Answer, DataSource } from "../src/server/source.ts";
+import { createStatsApi } from "../src/server/stats-api.ts";
 import { createStore, type Sql, type SqlRow } from "../src/server/store.ts";
+import { createSwrCoordinator } from "../src/server/swr.ts";
 import type { PlayerOverview } from "../src/shared/api.ts";
 
 const makeSql = (): Sql => {
@@ -216,7 +223,8 @@ describe("name-history sampling", () => {
       expect(await jobs.runAlarm()).toBe(true);
     }
     expect(upstreamCalls).toBe(4);
-    expect(invalidated.length).toBeGreaterThanOrEqual(3);
+    // Only invalidates cached player HTML once when reaching done (no intermediate rebuild churn).
+    expect(invalidated).toEqual([puuid]);
 
     const final = await jobs.readAndSchedule(puuid, "eu");
     expect(final.status).toBe("done");
@@ -252,12 +260,14 @@ describe("name-history sampling", () => {
     const meta = { source: "live" as const, fetchedAt: 1000, stale: false };
 
     const checkingPage = playerPage({ data: { ...base, nameHistory: toNameHistory(null) }, meta });
-    expect(checkingPage.cacheControl).toBe("no-store");
-    expect(checkingPage.refreshSeconds).toBe(5);
+    expect(checkingPage.cacheControl).toBe(CACHE_LIVE);
+    expect(checkingPage.pollNames).toBe(true);
     const checkingHtml = Effect.runSync(renderDocument(checkingPage));
     expect(checkingHtml).toContain("Name history");
-    expect(checkingHtml).toContain("This page refreshes every 5 seconds.");
-    expect(checkingHtml).toContain('<meta http-equiv="refresh" content="5">');
+    expect(checkingHtml).toContain("This section updates on its own.");
+    expect(checkingHtml).toContain(`<script>${NAME_POLL_SCRIPT}</script>`);
+    expect(checkingHtml).toContain(`data-names-url="/players/${samplePuuid(0)}/names"`);
+    expect(checkingHtml).not.toContain('http-equiv="refresh"');
 
     const partialPage = playerPage({
       data: {
@@ -280,11 +290,12 @@ describe("name-history sampling", () => {
       },
       meta,
     });
-    expect(partialPage.cacheControl).toBe("no-store");
-    expect(partialPage.refreshSeconds).toBe(5);
+    expect(partialPage.cacheControl).toBe(CACHE_LIVE);
+    expect(partialPage.pollNames).toBe(true);
     const partialHtml = Effect.runSync(renderDocument(partialPage));
-    expect(partialHtml).toContain('<meta http-equiv="refresh" content="5">');
-    expect(partialHtml).toContain("Checked 6 of 740 stored matches so far. This page refreshes every 5 seconds.");
+    expect(partialHtml).toContain(`<script>${NAME_POLL_SCRIPT}</script>`);
+    expect(partialHtml).not.toContain('http-equiv="refresh"');
+    expect(partialHtml).toContain("Checked 6 of 740 stored matches so far. This section updates on its own.");
 
     const multiPage = playerPage({
       data: {
@@ -308,11 +319,12 @@ describe("name-history sampling", () => {
       },
       meta,
     });
-    expect(multiPage.cacheControl).not.toBe("no-store");
-    expect(multiPage.refreshSeconds).toBeUndefined();
+    expect(multiPage.cacheControl).toBe(CACHE_LIVE);
+    expect(multiPage.pollNames).toBeUndefined();
     const multiHtml = Effect.runSync(renderDocument(multiPage));
     expect(multiHtml).not.toContain('http-equiv="refresh"');
     expect(multiHtml).not.toContain("<script>");
+    expect(multiHtml).not.toContain("data-names-url");
     expect(multiHtml).toContain("&lt;script&gt;");
     expect(multiHtml).toContain('<bdi translate="no">古い名前</bdi>');
     expect(multiHtml).toContain("seen in matches between Jan 2025 and Apr 2026");
@@ -321,12 +333,16 @@ describe("name-history sampling", () => {
 
     const aboutHtml = Effect.runSync(renderDocument(aboutPage()));
     expect(aboutHtml).not.toContain('http-equiv="refresh"');
+    expect(aboutHtml).not.toContain("<script>");
     expect(aboutHtml).toContain("Name history sampling");
     expect(aboutHtml).toContain("round(j × (N − 1) / (K − 1))");
     expect(aboutHtml).toContain("ceil(log2(b − a))");
+
+    // Verify precomputed inline script SHA-256 hash matches NAME_POLL_SCRIPT.
+    expect(createHash("sha256").update(NAME_POLL_SCRIPT).digest("base64")).toBe(NAME_POLL_SCRIPT_HASH);
   });
 
-  it("finishes a 740-match heavy player in <= 35s when free while preserving the 40% foreground reserve", async () => {
+  it("serves /players/{puuid}/names fragments with no-store/noindex, caches checking pages without rebuild loops, and finishes in <=35s", async () => {
     const sql = makeSql();
     const store = createStore(sql);
     let clock = 10_000_000;
@@ -358,19 +374,55 @@ describe("name-history sampling", () => {
       },
     };
     const gateway = createGateway({ source, store, perMinute: 30, now: () => clock });
-    // Simulate 5 foreground calls already spent loading the player page.
-    for (let i = 0; i < 5; i++) await gateway.read({ kind: "status", region: "eu" });
+    // Simulate 8 foreground calls already spent loading the player page.
+    for (let i = 0; i < 8; i++) await gateway.read({ kind: "status", region: "eu" });
 
     let nextAlarm: number | null = null;
+    const scheduleAlarm = (at: number) => {
+      if (nextAlarm === null || nextAlarm > at) nextAlarm = at;
+    };
+    let invalidate: ((p: string) => void) | undefined;
     const jobs = createNameJobs({
       sql,
       gateway,
       now: () => clock,
-      scheduleAlarm: (at) => {
-        nextAlarm = at;
-      },
+      scheduleAlarm,
+      onUpdate: (p) => invalidate?.(p),
     });
+    const backend = createBackend(gateway, () => clock, undefined, jobs);
+    const swr = createSwrCoordinator({
+      sql,
+      store,
+      backend,
+      render: renderRouteHtml,
+      scheduleAlarm,
+      now: () => clock,
+    });
+    invalidate = swr.invalidatePlayer;
+    const api = createStatsApi(
+      (q) => backend.query(q, "v1"),
+      (k, r, q) => swr.checkHtml(k, r, q, "v1"),
+      (p) => jobs.poll(p),
+    );
+
+    // Invalid PUUID -> 400.
+    const bad = await handle("GET", new URL("http://vs/players/not-a-uuid/names"), api);
+    expect(bad.status).toBe(400);
+
+    // Poll while checking -> fragment HTML, no-store, noindex, CSP with script-src hash + connect-src 'self'.
     await jobs.readAndSchedule(puuid, "eu");
+    const pollChecking = await handle("GET", new URL(`http://vs/players/${puuid}/names`), api);
+    expect(pollChecking.status).toBe(200);
+    expect(pollChecking.headers.get("cache-control")).toBe("no-store");
+    expect(pollChecking.headers.get("x-robots-tag")).toBe("noindex");
+    expect(pollChecking.headers.get("content-security-policy")).toContain(
+      `script-src 'sha256-${NAME_POLL_SCRIPT_HASH}'`,
+    );
+    expect(pollChecking.headers.get("content-security-policy")).toContain("connect-src 'self'");
+    const checkingBody = await pollChecking.text();
+    expect(checkingBody).toContain('data-names-state="checking"');
+    expect(checkingBody).not.toContain("<!doctype");
+
     let alarms = 0;
     while (nextAlarm !== null) {
       clock = nextAlarm;
@@ -380,13 +432,16 @@ describe("name-history sampling", () => {
       if (alarms > 30) break;
     }
     const elapsedMs = clock - start;
-    const final = await jobs.readAndSchedule(puuid, "eu");
-    expect(final.status).toBe("done");
-    expect(final.segments).toHaveLength(3);
+    const pollDone = await handle("GET", new URL(`http://vs/players/${puuid}/names`), api);
+    const doneBody = await pollDone.text();
+    expect(doneBody).toContain('data-names-state="done"');
+    expect(doneBody).toContain("NewName");
+    expect(doneBody).toContain("MidName");
+    expect(doneBody).toContain("OldName");
+    expect(doneBody).not.toContain("data-names-url");
     expect(alarms).toBe(15); // 1 list + 14 match lookups, 1 upstream call per alarm
     expect(elapsedMs).toBeLessThanOrEqual(35_000);
-    // Foreground reserve must still allow immediate foreground calls without hitting UpstreamBusy!
-    expect(gateway.backgroundReadyInMs?.()).toBeGreaterThanOrEqual(0);
+    // 25% foreground reserve still allows immediate foreground calls without hitting UpstreamBusy.
     await expect(gateway.read({ kind: "status", region: "na" })).resolves.toBeDefined();
   });
 });

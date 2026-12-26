@@ -98,8 +98,8 @@ export const createGateway = (options: {
 
     const cost =
       resource.kind === "mastery" || resource.kind === "accolades" || resource.kind === "premierHistory" ? 2 : 1;
-    // Background jobs yield when remaining tokens drop below 40% of capacity so foreground lookups are never starved.
-    const reserve = background ? Math.max(1, Math.floor(perMinute * 0.4)) : 0;
+    // Background jobs yield when remaining tokens drop below 25% of capacity (7 of 30) so foreground lookups stay instant.
+    const reserve = background ? Math.max(1, Math.floor(perMinute * 0.25)) : 0;
     const taken = take(budget, started, cost + reserve);
     if (!taken.granted) {
       budget = taken.budget;
@@ -194,7 +194,7 @@ export const createGateway = (options: {
 
   return {
     backgroundReadyInMs: () => {
-      const reserve = Math.max(1, Math.floor(perMinute * 0.4));
+      const reserve = Math.max(1, Math.floor(perMinute * 0.25));
       const check = take(budget, now(), 1 + reserve);
       return check.granted ? 0 : check.retryAfterMs;
     },

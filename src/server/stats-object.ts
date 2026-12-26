@@ -1,6 +1,6 @@
 /** The single Durable Object: owns the upstream budget, data cache, and SWR HTML rebuild alarms. */
 import { DurableObject } from "cloudflare:workers";
-import type { Outcome, Query, RouteDescriptor, SwrOutcome } from "../shared/api.ts";
+import type { NameHistory, Outcome, Query, RouteDescriptor, SwrOutcome } from "../shared/api.ts";
 import { createBackend } from "./backend.ts";
 import { createCatalog } from "./catalog.ts";
 import { createGateway } from "./gateway.ts";
@@ -66,6 +66,10 @@ export class StatsObject extends DurableObject<StatsObjectEnv> {
 
   checkHtml(htmlKey: string, route: RouteDescriptor, query: Query, visitor: string): Promise<SwrOutcome> {
     return this.#swr.checkHtml(htmlKey, route, query, visitor);
+  }
+
+  nameHistory(puuid: string): Promise<NameHistory> {
+    return this.#nameJobs.poll(puuid);
   }
 
   override async alarm(): Promise<void> {

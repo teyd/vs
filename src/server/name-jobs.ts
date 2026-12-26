@@ -18,7 +18,7 @@ import {
 } from "./name-history.ts";
 import type { Sql } from "./store.ts";
 
-export const NAME_JOB_PACE_MS = 1_500;
+export const NAME_JOB_PACE_MS = 500;
 const LIST_REFRESH_MS = 12 * 60 * 60_000;
 const RETRY_ERROR_MS = 60_000;
 const MAX_CACHED_PER_STEP = 6;
@@ -34,6 +34,7 @@ interface JobRow {
 
 export interface NameJobs {
   readonly readAndSchedule: (puuid: string, region: Region) => Promise<NameHistory>;
+  readonly poll: (puuid: string) => Promise<NameHistory>;
   readonly runAlarm: () => Promise<boolean>;
   readonly nextAlarmAt: () => number | null;
 }
@@ -111,6 +112,14 @@ export const createNameJobs = (options: {
     if (at !== null) await scheduleAlarm(at);
   };
 
+  const poll = async (rawPuuid: string): Promise<NameHistory> => {
+    const puuid = rawPuuid.toLowerCase();
+    const row = loadRow(puuid);
+    if (row === null) return toNameHistory(null);
+    if (row.nextAt > 0) await scheduleAlarm(Math.max(now() + 200, row.nextAt));
+    return toNameHistory(row.state);
+  };
+
   const readAndSchedule = async (rawPuuid: string, region: Region): Promise<NameHistory> => {
     const puuid = rawPuuid.toLowerCase();
     const t = now();
@@ -164,7 +173,7 @@ export const createNameJobs = (options: {
         const nextState = initNameJob(list.matches, list.total, now(), { probes, maxLookups });
         const nextAt = nextState.done ? 0 : now() + nextDelay();
         saveRow({ puuid, region, state: nextState, updatedAt: nextState.updatedAt, nextAt });
-        onUpdate?.(puuid);
+        if (nextState.done) onUpdate?.(puuid);
       } catch (error) {
         if (error instanceof NotFound) {
           const empty = initNameJob([], 0, now(), { probes, maxLookups });
@@ -208,12 +217,10 @@ export const createNameJobs = (options: {
         } else if (error instanceof UpstreamBusy) {
           const backoff = now() + Math.max(paceMs, error.retryAfterSeconds * 1000 + 2_000);
           saveRow({ puuid, region, state, updatedAt: state.updatedAt, nextAt: backoff });
-          if (changed) onUpdate?.(puuid);
           await scheduleNextIfAny();
           return true;
         } else {
           saveRow({ puuid, region, state, updatedAt: state.updatedAt, nextAt: now() + RETRY_ERROR_MS });
-          if (changed) onUpdate?.(puuid);
           await scheduleNextIfAny();
           return true;
         }
@@ -226,10 +233,11 @@ export const createNameJobs = (options: {
 
     const nextAt = state.done ? 0 : now() + nextDelay();
     saveRow({ puuid, region, state, updatedAt: state.updatedAt, nextAt });
-    if (changed) onUpdate?.(puuid);
+    // Only invalidate cached player HTML once the job reaches done/empty; interim updates stream via the poll endpoint.
+    if (changed && state.done) onUpdate?.(puuid);
     await scheduleNextIfAny();
     return true;
   };
 
-  return { readAndSchedule, runAlarm, nextAlarmAt };
+  return { readAndSchedule, poll, runAlarm, nextAlarmAt };
 };
