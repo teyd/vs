@@ -1,6 +1,6 @@
 import { profileNav } from "./profile.ts";
 import { actChart, actRate, ratingChart } from "./charts.ts";
-import { MODES, type Mode } from "../../shared/api.ts";
+import { isPuuid as isUuid, MODES, type Mode } from "../../shared/api.ts";
 import type {
   MatchSummary,
   OverviewSection,
@@ -10,7 +10,16 @@ import type {
   RankHistoryEntry,
   Read,
 } from "../../shared/api.ts";
-import { percent, playerPath, formatChange, formatNumber, matchPath, PLATFORM_NAMES, REGION_NAMES } from "./format.ts";
+import {
+  formatDate,
+  percent,
+  playerPath,
+  formatChange,
+  formatNumber,
+  matchPath,
+  PLATFORM_NAMES,
+  REGION_NAMES,
+} from "./format.ts";
 import { type Child, type H, NO_STORE, type Page, CACHE_LIVE } from "./layout.ts";
 import { switcher, dataNotices, riotName, table, time } from "./parts.ts";
 import { sectionMessage } from "./status.ts";
@@ -101,11 +110,24 @@ export const matchRows = (history: PlayerOverview["history"], matches: PlayerOve
     });
   return [...rows.values()].toSorted((a, b) => Date.parse(b.date) - Date.parse(a.date));
 };
+// Prefer a rating's UUID, then the stored game's. Short names alone cannot establish identity.
+const season = (row: MatchRow) => (row.rating && isUuid(row.rating.season) ? row.rating.season : row.match?.season);
+const historyRange = (rows: readonly MatchRow[]) => {
+  const oldest = rows.at(-1);
+  const newest = rows[0];
+  if (!oldest || !newest) return "";
+  const from = formatDate(oldest.date).split(",")[0];
+  const to = formatDate(newest.date).split(",")[0];
+  return from === to ? ` History date: ${from}.` : ` History dates: ${from} – ${to}.`;
+};
 const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOverview): Child => {
-  const { mode, account, history, matches } = data;
+  const { mode, account, history, matches, act, page = 1 } = data;
   const ranked = mode === "competitive";
   const ffa = mode === "deathmatch";
-  const rows = matchRows(history, matches);
+  const joined = matchRows(history, matches);
+  const rows = act ? joined.filter((row) => season(row) === act) : joined;
+  const missingAct = act && joined.some((row) => !isUuid(season(row) ?? ""));
+  const historyPath = (n: number) => playerPath(account.puuid, platform, mode, act, n) + "#matches";
   const names = data.modes ?? MODES;
   const modes = Object.keys(names);
   const links = (list: Mode[]) =>
@@ -113,7 +135,7 @@ const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOv
       list.map((id) =>
         h.li.children(
           h.a
-            .attr("href", playerPath(account.puuid, platform, id))
+            .attr("href", playerPath(account.puuid, platform, id, act) + "#matches")
             .attr("aria-current", mode === id ? "page" : "false")
             .children(names[id] ?? id),
         ),
@@ -127,6 +149,28 @@ const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOv
   const tdLoss = h.td.class("loss");
   return h.section.attr("aria-labelledby", "matches").children([
     h.h2.attr("id", "matches").children("Match history"),
+    h.form
+      .class("history-filter")
+      .attr("method", "get")
+      .attr("action", `/players/${account.puuid}#matches`)
+      .children([
+        h.input.attr("type", "hidden").attr("name", "platform").attr("value", platform),
+        h.input.attr("type", "hidden").attr("name", "mode").attr("value", mode),
+        h.label.attr("for", "act").children("Act"),
+        h.select
+          .attr("id", "act")
+          .attr("name", "act")
+          .children([
+            h.option.attr("value", "").children("All acts"),
+            ...(data.acts ?? []).map(({ id, label }) =>
+              h.option
+                .attr("value", id)
+                .attr("selected", id === act ? "" : undefined)
+                .children(label),
+            ),
+          ]),
+        h.button.attr("type", "submit").children("Show"),
+      ]),
     h.nav
       .attr("aria-label", "Match mode")
       .children([links(modes.slice(0, 7)), details.children([h.summary("More modes"), links(more)])]),
@@ -141,13 +185,29 @@ const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOv
       ),
     (!ranked || rows.some((row) => !row.rating)) &&
       h.p(`Stored matches may have gaps and include both platforms.${ffa ? " Results unavailable." : ""}`),
+    act &&
+      (page > 1 || data.older) &&
+      h.nav
+        .attr("aria-label", "Match history pages")
+        .children(
+          h.ul.children([
+            page > 1 && h.li.children(h.a.attr("href", historyPath(page - 1)).children("Newer")),
+            h.li(`History page ${page}`),
+            data.older && h.li.children(h.a.attr("href", historyPath(page + 1)).children("Older")),
+          ]),
+        ),
+    missingAct && h.p("Matches without an act ID appear only under All acts."),
     gaps && h.p("— Missing match stats. Open the map link for the scoreboard."),
     rows.length === 0
-      ? history?.length === 0 && ranked
-        ? h.p("No ranked matches recorded.")
-        : matches === null
+      ? act
+        ? matches === null && !history
           ? false
-          : h.p("No stored matches for this mode.")
+          : h.p(`No matches for this act and mode on this page.${historyRange(joined)}`)
+        : history?.length === 0 && ranked
+          ? h.p("No ranked matches recorded.")
+          : matches === null
+            ? false
+            : h.p("No stored matches for this mode.")
       : table(h, {
           label: `${names[mode] ?? mode} matches`,
           columns: [
@@ -213,7 +273,7 @@ export const playerPage = ({ data, meta }: Read<PlayerOverview>): Page => {
           platforms,
           platform,
           (value) => PLATFORM_NAMES[value],
-          (value) => playerPath(account.puuid, value, data.mode),
+          (value) => playerPath(account.puuid, value, data.mode, data.act),
         ),
       ...dataNotices(h, meta),
       section(h, "rank", "Rank", data.rank, (rank) => rankSection(h, rank)),

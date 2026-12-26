@@ -51,6 +51,19 @@ describe("catalog", () => {
     expect(acts.filter((a) => !a.label.startsWith("E1 "))).toEqual(fallbackActs);
     expect(acts).toHaveLength(45);
   });
+  it("only identifies a current act inside its published interval", async () => {
+    const { open, load, advance } = setup();
+    load.mockResolvedValueOnce({
+      data: [{ ...upcoming.data[0], startTime: "2028-07-02", endTime: "2028-07-05" }, upcoming.data[1]],
+    });
+    const catalog = open();
+    await catalog.ensure();
+    expect(catalog.playerActs().some((a) => a.id === id)).toBe(false);
+    advance(day);
+    expect(catalog.playerActs()[0]).toEqual({ id, label: "Current (V28 Act 7)" });
+    advance(3 * day);
+    expect(catalog.playerActs()[0]).toEqual({ id, label: "V28 Act 7" });
+  });
   it("merges simultaneous reads, persists across wakes and refreshes once per day", async () => {
     const { load, open, advance } = setup();
     const catalog = open();

@@ -182,6 +182,7 @@ export interface MatchDetail extends MatchInfo {
 
 export interface MatchSummary
   extends Pick<MatchInfo, "matchId" | "map" | "startedAt">, Pick<Stats, "kills" | "deaths" | "assists"> {
+  readonly season?: string;
   readonly agent: string;
   readonly score: readonly [number, number] | null;
 }
@@ -191,6 +192,10 @@ export type OverviewSection = "rank" | "history" | "storedHistory" | "matches";
 export interface PlayerOverview {
   readonly platform: Platform;
   readonly mode: Mode;
+  readonly act?: string;
+  readonly acts?: ReadonlyArray<{ id: string; label: string }>;
+  readonly page?: number;
+  readonly older?: boolean;
   readonly modes?: Readonly<Record<string, string>>;
   readonly account: Account;
   /** null when the section could not be loaded; see `unavailable`. */
@@ -228,6 +233,8 @@ export type Query =
   | {
       readonly kind: "player";
       readonly mode?: string;
+      readonly act?: string;
+      readonly page?: number;
       readonly puuid: string;
       readonly platform?: string;
     }

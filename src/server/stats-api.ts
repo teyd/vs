@@ -42,6 +42,8 @@ export interface StatsApi {
   readonly player: (request: {
     readonly puuid: string;
     readonly mode?: string;
+    readonly act?: string;
+    readonly page?: number;
     readonly platform?: string;
   }) => Promise<Read<PlayerOverview>>;
   readonly match: (request: { readonly region: string; readonly matchId: string }) => Promise<Read<MatchDetail>>;

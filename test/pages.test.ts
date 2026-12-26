@@ -492,6 +492,35 @@ describe("pages", () => {
       assert.strictEqual((yield* get(path + "&mode=constructor")).status, 400);
     }),
   );
+  it.effect("filters joined and unranked matches by act and keeps the mode and platform without scripts", () =>
+    Effect.gen(function* () {
+      const act = "8102cd81-43a0-d0d7-bd59-47b8fe9bed1b";
+      const path = `${fox}?platform=console&act=${act}`;
+      const ranked = yield* get(path);
+      assert.include(ranked.body, sampleMatchId(3));
+      assert.notInclude(ranked.body, sampleMatchId(0));
+      assert.include(ranked.body, `platform=console&amp;mode=unrated&amp;act=${act}#matches`);
+      const filtered = yield* get(path + "&mode=unrated");
+      assert.include(filtered.body, 'aria-current="page">Unrated');
+      assert.include(filtered.body, 'name="mode" value="unrated"');
+      assert.include(filtered.body, 'name="platform" value="console"');
+      assert.include(filtered.body, 'method="get"');
+      assert.include(filtered.body, "selected>V26 Act 5");
+      assert.include(filtered.body, ">All acts<");
+      assert.include(filtered.body, ">Lotus<");
+      assert.notInclude(filtered.body, ">Ascent<");
+      assert.notInclude(filtered.body, "<script");
+      const cleared = yield* get(fox + "?mode=unrated&act=");
+      assert.include(cleared.body, ">Ascent<");
+      const empty = yield* get(fox + "?mode=unrated&act=4f0864e2-40af-28a4-de2c-0e9e64e75f23");
+      assert.include(empty.body, "No matches for this act and mode on this page.");
+      const older = yield* get(path + "&page=2");
+      assert.include(older.body, "Newer");
+      assert.notInclude(older.body, sampleMatchId(0));
+      for (const query of ["act=oops", "act=" + samplePuuid(123), "page=2", "act=" + act + "&page=0"])
+        assert.strictEqual((yield* get(fox + "?" + query)).status, 400);
+    }),
+  );
   it.effect("omits scores and outcomes for stored deathmatches", () =>
     Effect.gen(function* () {
       const page = yield* get(`${fox}?mode=deathmatch`);
@@ -634,6 +663,11 @@ describe("search form", () => {
         assert.notStrictEqual(fresh.headers.get("cache-control"), "no-store");
         const notModified = yield* get(`${fox}?cb=3`, api, "GET", fresh.headers.get("etag") ?? undefined);
         assert.strictEqual(notModified.status, 304);
+
+        const filtered = yield* get(fox + "?act=8102cd81-43a0-d0d7-bd59-47b8fe9bed1b", api);
+        assert.include(filtered.body, "Fetching data");
+        yield* Effect.promise(() => swr.runAlarm());
+        yield* Effect.promise(() => swr.runAlarm());
 
         // 5. Past freshUntil (within staleUntil) -> serves stale HTML immediately (no-store) + schedules background rebuild.
         clock += 10 * 60_000;

@@ -11,6 +11,7 @@ const Seasons = Schema.Struct({
       parentUuid: Schema.NullOr(S),
       displayName: S,
       type: Schema.NullOr(S),
+      startTime: Schema.optional(S),
       endTime: S,
     }),
   ),
@@ -21,7 +22,7 @@ const decodeModes = Schema.decodeUnknownSync(
 );
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
-type Act = (typeof fallbackActs)[number];
+type Act = (typeof fallbackActs)[number] & { start?: string };
 // Accept canonical Roman numerals and decimal act numbers; never infer an ordinal from array order.
 function ordinal(token: string) {
   if (/^\d+$/.test(token)) return Number(token);
@@ -44,7 +45,7 @@ export function parseSeasons(body: unknown): Act[] {
     const id = s.uuid.toLowerCase();
     const label = parent && /^(E|V)\d+$/.test(parent) && number > 0 ? `${parent} Act ${number}` : id;
     const end = s.endTime.slice(0, 10);
-    if (Number.isFinite(Date.parse(end))) acts.push({ id, label, end });
+    if (Number.isFinite(Date.parse(end))) acts.push({ id, label, end, ...(s.startTime ? { start: s.startTime } : {}) });
   }
   return acts.toSorted((a, b) => Date.parse(b.end) - Date.parse(a.end));
 }
@@ -83,12 +84,28 @@ const download = async (path: string) => {
 
 // Keep discovery independent of the evictable data/HTML cache and HenrikDev's request budget.
 export function createCatalog(kv?: Pick<SyncKvStorage, "get" | "put">, load = download, now = Date.now) {
-  const key = "catalog:1";
-  const state = kv?.get<Snapshot>(key) ?? { acts: fallbackActs, names: {}, queues: {}, expires: 0, misses: [] };
+  const key = "catalog:2";
+  // Keep the last good names and queues while refreshing older snapshots without start dates.
+  const current = kv?.get<Snapshot>(key);
+  const prior = current ?? kv?.get<Snapshot>("catalog:1");
+  const state: Snapshot = prior ?? {
+    acts: fallbackActs,
+    names: {},
+    queues: {},
+    expires: 0,
+    misses: [],
+  };
+  if (!current && prior) state.expires = 0;
   const byId = new Map(state.acts.map((a) => [a.id, a]));
   let pending: Promise<void> | undefined;
   const save = () => kv?.put(key, state);
-  const index = () => state.acts.map((a) => ({ ...a, cutoff: Date.parse(a.end) + DAY }));
+  const index = () =>
+    state.acts.map((a) => ({
+      ...a,
+      startAt: Date.parse(a.start ?? ""),
+      endAt: Date.parse(a.end),
+      cutoff: Date.parse(a.end) + DAY,
+    }));
   let archive = index();
   async function refresh() {
     const [acts, names] = await Promise.allSettled([
@@ -150,6 +167,15 @@ export function createCatalog(kv?: Pick<SyncKvStorage, "get" | "put">, load = do
         /^([ev])(\d+)a(\d+)$/i,
         (_, prefix: string, n: string, a: string) => `${prefix.toUpperCase()}${n} Act ${a}`,
       ),
+    playerActs: () => {
+      const time = now();
+      return archive
+        .filter((a) => a.endAt <= time || a.startAt <= time)
+        .map(({ id, label, endAt }) => ({
+          id,
+          label: endAt > time ? `Current (${label})` : label,
+        }));
+    },
     // Episode 1 predates ranked boards. Allow one day for regional rollovers.
     finished: () =>
       archive.filter((a) => !a.label.startsWith("E1 ") && a.cutoff <= now()).map(({ id, label }) => ({ id, label })),

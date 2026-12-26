@@ -25,9 +25,10 @@ const ROSTER = [
 ];
 const AGENTS = ["Jett", "Sova", "Omen", "Killjoy", "Sage", "Raze", "Breach", "Viper", "Cypher", "Reyna"];
 const MAPS = ["Ascent", "Bind", "Haven", "Split", "Lotus"];
-const SEASON = { short: "e11a1" };
+const SEASON = { id: "d816f426-48ea-f052-117f-9697a155b319", short: "v26a6" };
+const PREVIOUS = { id: "8102cd81-43a0-d0d7-bd59-47b8fe9bed1b", short: "v26a5" };
 const TIER = { id: 18, name: "Diamond 1" };
-const day = (n: number) => `2026-12-${String(20 - n).padStart(2, "0")}T18:00:00.000Z`;
+const day = (n: number) => `2026-${n < 3 ? "12" : "09"}-${String(20 - n).padStart(2, "0")}T18:00:00.000Z`;
 const mapOf = (n: number) => ({ id: uuid(3, n % MAPS.length), name: MAPS[n % MAPS.length] });
 
 const match = (n: number) => {
@@ -42,7 +43,7 @@ const match = (n: number) => {
       started_at: day(n),
       game_length_in_ms: 2_100_000 + n * 60_000,
       is_completed: true,
-      season: SEASON,
+      season: n < 3 ? SEASON : PREVIOUS,
     },
     players: ROSTER.map((name, i) => ({
       puuid: uuid(0, i),
@@ -151,7 +152,7 @@ const rankHistory = {
     rr: sampleRatings[n],
     last_change: n % 2 === 0 ? 19 : -15,
     elo: 1500 + sampleRatings[n]!,
-    season: SEASON,
+    season: m.metadata.season,
   })),
 };
 
@@ -252,15 +253,21 @@ export const sampleBody = (resource: Resource): unknown => {
     case "mmr":
       return { data: mmr };
     case "storedHistory":
-      return { data: rankHistory.history.slice(1) };
+      return { data: (resource.page ?? 1) > 1 ? [] : rankHistory.history.slice(1) };
     case "history":
       return { data: { history: rankHistory.history.slice(0, 3) } };
     case "matches":
+      if ((resource.page ?? 1) > 1) return { data: [] };
       return {
         data: games(resource.mode ?? "competitive").map(({ metadata, players, teams }) => {
           const player = players[index]!;
           return {
-            meta: { id: metadata.match_id, map: metadata.map, started_at: metadata.started_at },
+            meta: {
+              season: metadata.season,
+              id: metadata.match_id,
+              map: metadata.map,
+              started_at: metadata.started_at,
+            },
             stats: { ...player.stats, team: player.team_id, character: player.agent },
             teams: { red: teams[0]!.rounds.won, blue: teams[1]!.rounds.won },
           };

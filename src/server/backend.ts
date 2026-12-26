@@ -30,7 +30,14 @@ import { createCatalog } from "./catalog.ts";
 import type { Premier, Profile, ServiceStatus, Team } from "./features.ts";
 import type { Gateway } from "./gateway.ts";
 import { makeVisitorLimiter } from "./limiter.ts";
-import { BOARD_SIZE, LEADERBOARD_PAGE_SIZE, lifetime, type Resource } from "./resource.ts";
+import {
+  BOARD_SIZE,
+  LEADERBOARD_PAGE_SIZE,
+  MATCH_LIST_SIZE,
+  MAX_MATCH_PAGE,
+  lifetime,
+  type Resource,
+} from "./resource.ts";
 
 export const MAX_LEADERBOARD_PAGE = BOARD_SIZE / LEADERBOARD_PAGE_SIZE;
 
@@ -126,19 +133,22 @@ export const createBackend = (
   };
 
   const overview = async (query: Extract<Query, { kind: "player" }>): Promise<Read<PlayerOverview>> => {
-    const { mode = "competitive" } = query;
+    const { mode = "competitive", act, page = 1 } = query;
+    if (act && !UUID.test(act)) throw new InvalidRequest({ message: "invalid act" });
+    if (!Number.isInteger(page) || page < 1 || page > MAX_MATCH_PAGE || (page > 1 && !act))
+      throw new InvalidRequest({ message: "invalid match page" });
     if (!catalog.hasMode(mode)) throw new InvalidRequest({ message: "unknown mode" });
     const { account, player } = await playerAccount(query);
     const { platform } = player;
     const [rank, history, stored, matches] = await Promise.all([
       settle(read<Rank>({ kind: "mmr", ...player })),
-      mode === "competitive"
+      mode === "competitive" && page === 1
         ? settle(read<ReadonlyArray<RankHistoryEntry>>({ kind: "history", ...player }))
         : Promise.resolve(null),
       mode === "competitive"
-        ? settle(read<ReadonlyArray<RankHistoryEntry>>({ kind: "storedHistory", ...player }))
+        ? settle(read<ReadonlyArray<RankHistoryEntry>>({ kind: "storedHistory", ...player, page }))
         : Promise.resolve(null),
-      settle(read<ReadonlyArray<MatchSummary>>({ kind: "matches", ...player, mode })),
+      settle(read<ReadonlyArray<MatchSummary>>({ kind: "matches", ...player, mode, page })),
     ]);
     const unavailable: Array<{ section: OverviewSection; error: ErrorBody }> = [];
     const metas = [account.meta];
@@ -158,8 +168,24 @@ export const createBackend = (
     const ids = ranking?.seasons.map((s) => s.season) ?? [];
     if (ranking?.peak) ids.push(ranking.peak.season);
     for (const entry of ratings.values()) ids.push(entry.season);
+    const games = section("matches", matches);
+    for (const game of games ?? []) if (game.season) ids.push(game.season);
     await catalog.ensure(ids);
+    const acts = catalog.playerActs();
+    const seen = new Set(acts.map((a) => a.id));
+    for (const id of ids) {
+      if (!seen.has(id) && UUID.test(id)) {
+        acts.push({ id, label: catalog.label(id) });
+        seen.add(id);
+      }
+    }
+    if (act && !seen.has(act)) throw new InvalidRequest({ message: "unknown act" });
     const data: PlayerOverview = {
+      acts,
+      ...(act ? { act } : {}),
+      page,
+      older:
+        page < MAX_MATCH_PAGE && ((games?.length ?? 0) >= MATCH_LIST_SIZE || (archive?.length ?? 0) >= MATCH_LIST_SIZE),
       modes: catalog.modes(),
       account: account.data,
       platform,
@@ -170,7 +196,7 @@ export const createBackend = (
       },
       mode,
       history: recent || archive ? [...ratings.values()] : null,
-      matches: section("matches", matches),
+      matches: games,
       unavailable,
     };
     const freshUntil = minOptional(metas, "freshUntil");

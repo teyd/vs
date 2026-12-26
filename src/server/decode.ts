@@ -374,6 +374,7 @@ const validateMatchList = (raw: unknown): Result.Result<Array<MatchSummary>, str
     const mapObj = meta["map"];
     if (!isObj(mapObj) || typeof mapObj["name"] !== "string")
       return Result.fail(`at ["data"][${i}]["meta"]["map"]["name"]`);
+    const season = readSeason(meta["season"], `["data"][${i}]["meta"]["season"]`);
     const startedAt = meta["started_at"];
     if (typeof startedAt !== "string") return Result.fail(`at ["data"][${i}]["meta"]["started_at"]`);
     const stats = item["stats"];
@@ -403,6 +404,7 @@ const validateMatchList = (raw: unknown): Result.Result<Array<MatchSummary>, str
       matchId: id,
       map: mapObj["name"],
       startedAt,
+      ...(Result.isSuccess(season) ? { season: season.success } : {}),
       agent: charObj["name"],
       kills,
       deaths,

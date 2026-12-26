@@ -35,6 +35,12 @@ describe("ranked history", () => {
     const r = { kind: "storedHistory", region: "eu", platform: "console", puuid: samplePuuid(0) } as const;
     expect(upstreamPath(r)).toBe(`/v2/by-puuid/stored-mmr-history/eu/console/${samplePuuid(0)}?size=20`);
     expect(cacheKey(r)).not.toBe(cacheKey({ ...r, platform: "pc" }));
+    for (const kind of ["matches", "storedHistory"] as const) {
+      const first = { ...r, kind };
+      const next = { ...first, page: 2 };
+      expect(cacheKey(first)).not.toBe(cacheKey(next));
+      expect(upstreamPath(next)).toBe(upstreamPath(first) + "&page=2");
+    }
   });
 });
 describe("chart geometry", () => {

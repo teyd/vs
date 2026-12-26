@@ -22,6 +22,7 @@ export type Resource =
       readonly platform: Platform;
       readonly puuid: string;
       readonly mode?: Mode;
+      readonly page?: number;
     }
   | { readonly kind: "match"; readonly region: Region; readonly matchId: string }
   | {
@@ -35,6 +36,8 @@ export type Resource =
 export const LEADERBOARD_PAGE_SIZE = 100;
 export const BOARD_SIZE = 15_000;
 export const MATCH_LIST_SIZE = 20;
+export const MAX_MATCH_PAGE = 500;
+const pageQuery = (page = 1) => (page > 1 ? `&page=${page}` : "");
 
 const part = (value: string) => encodeURIComponent(value);
 /** Riot IDs are case-insensitive. */
@@ -51,7 +54,9 @@ export const cacheKey = (resource: Resource): string => {
     case "premierHistory":
       return `premierHistory/${resource.id}`;
     case "matches":
-      return `stored/${resource.region}/${resource.mode ?? "competitive"}/${resource.puuid}`;
+      return `stored/v2/${resource.region}/${resource.mode ?? "competitive"}/${resource.puuid}/${resource.page ?? 1}`;
+    case "storedHistory":
+      return `storedHistory/${resource.region}/${resource.platform}/${resource.puuid}/${resource.page ?? 1}`;
     case "account":
       return `account/v2/${riotId(resource)}`;
     case "accountByPuuid":
@@ -88,11 +93,11 @@ export const upstreamPath = (resource: Resource): string => {
     case "mmr":
       return `/v3/by-puuid/mmr/${resource.region}/${resource.platform}/${resource.puuid}`;
     case "storedHistory":
-      return `/v2/by-puuid/stored-mmr-history/${resource.region}/${resource.platform}/${resource.puuid}?size=${MATCH_LIST_SIZE}`;
+      return `/v2/by-puuid/stored-mmr-history/${resource.region}/${resource.platform}/${resource.puuid}?size=${MATCH_LIST_SIZE}${pageQuery(resource.page)}`;
     case "history":
       return `/v2/by-puuid/mmr-history/${resource.region}/${resource.platform}/${resource.puuid}`;
     case "matches":
-      return `/v1/by-puuid/stored-matches/${resource.region}/${resource.puuid}?mode=${resource.mode ?? "competitive"}&size=${MATCH_LIST_SIZE}`;
+      return `/v1/by-puuid/stored-matches/${resource.region}/${resource.puuid}?mode=${resource.mode ?? "competitive"}&size=${MATCH_LIST_SIZE}${pageQuery(resource.page)}`;
     case "match":
       return `/v4/match/${resource.region}/${part(resource.matchId)}`;
     case "leaderboard":

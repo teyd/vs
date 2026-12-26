@@ -20,6 +20,8 @@ a:hover{text-decoration-thickness:2px}
 input,select,button{font:inherit;padding:.25rem .5rem;max-width:100%}
 .board{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;margin:1rem 0}
 .board input{width:7ch}
+.history-filter{display:flex;align-items:center;gap:.75rem}
+.history-filter select{min-width:0}
 tr#position{scroll-margin-top:30vh;background:#493914;color:#fc6}
 tr#position a{color:inherit}
 .scroll{overflow-x:auto}
@@ -68,7 +70,7 @@ footer{margin-top:3rem;border-top:1px solid #444}
 @media (prefers-reduced-motion:reduce){@view-transition{navigation:none}}`;
 
 /** Precomputed SHA-256 of `STYLE` (verified by test/pages.test.ts) so cold isolates skip WebCrypto on headers. */
-export const STYLE_HASH = "8NknM1oLEpkJqA0YrookxXJNWiUOkyyotKGCGgh461I=";
+export const STYLE_HASH = "fMS2p+xrhwEKcGkQ6zOoDHcNB7nzEjboboAo0kX9RU4=";
 
 export const NAV_HTML =
   '<header><a class="skip" href="#main">Skip to content</a><nav aria-label="Site"><ul>' +

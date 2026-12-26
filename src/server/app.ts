@@ -249,10 +249,19 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
   if (kind === "players" && parts.length === 2) {
     const hasPlatform = url.searchParams.has("platform");
     const mode = url.searchParams.get("mode") ?? "competitive";
-    const query = { kind: "player", puuid: parts[1]!, ...(hasPlatform ? { platform } : {}), mode } as const;
+    const act = url.searchParams.get("act")?.toLowerCase();
+    const page = Number(url.searchParams.get("page") ?? "1");
+    const query = {
+      kind: "player",
+      puuid: parts[1]!,
+      ...(hasPlatform ? { platform } : {}),
+      mode,
+      ...(act ? { act } : {}),
+      page,
+    } as const;
     return swrOrDirect(
       api,
-      `html:${rev}:player/${parts[1]!.toLowerCase()}/${hasPlatform ? platform : "default"}/${mode}`,
+      `html:${rev}:player/${parts[1]!.toLowerCase()}/${hasPlatform ? platform : "default"}/${encodeURIComponent(mode)}/${encodeURIComponent(act ?? "")}/${page}`,
       { kind: "player" },
       query,
       () => api.player(query),

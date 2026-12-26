@@ -43,6 +43,24 @@ const settle = <A>(p: Promise<A>) =>
   );
 
 describe("gateway", () => {
+  it("shares stored pages between acts and only fetches older pages on demand", async () => {
+    const { state, gateway } = env();
+    state.next = (r) => ({ ...ok, body: sampleBody(r) });
+    const backend = createBackend(gateway);
+    const api = createStatsApi((q) => backend.queryInternal(q));
+    const puuid = samplePuuid(0);
+    const act = "8102cd81-43a0-d0d7-bd59-47b8fe9bed1b";
+    await api.player({ puuid });
+    expect(state.calls).toBe(5);
+    await api.player({ puuid, act });
+    expect(state.calls).toBe(5);
+    await api.player({ puuid, act, page: 2 });
+    expect(state.calls).toBe(7);
+    await api.player({ puuid, act, page: 2, mode: "unrated" });
+    expect(state.calls).toBe(8);
+    await api.player({ puuid, act: "4f0864e2-40af-28a4-de2c-0e9e64e75f23", page: 2, mode: "unrated" });
+    expect(state.calls).toBe(8);
+  });
   it("fetches and caches leaderboard pages independently and keeps past acts fresh for 30 days", async () => {
     const { state, gateway, advance } = env();
     const board = {

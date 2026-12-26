@@ -49,11 +49,19 @@ export const PLATFORM_NAMES: Record<Platform, string> = { pc: "PC", console: "Co
 export const platformOf = (value: string | null): Platform =>
   (PLATFORMS as ReadonlyArray<string>).includes(value ?? "") ? (value as Platform) : "pc";
 
-export const playerPath = (puuid: string, platform: Platform = "pc", mode: Mode = "competitive"): string => {
-  if (platform === "pc" && mode === "competitive") return `/players/${puuid}`;
-  if (platform === "pc") return `/players/${puuid}?mode=${mode}`;
-  if (mode === "competitive") return `/players/${puuid}?platform=${platform}`;
-  return `/players/${puuid}?platform=${platform}&mode=${mode}`;
+export const playerPath = (
+  puuid: string,
+  platform: Platform = "pc",
+  mode: Mode = "competitive",
+  act?: string,
+  page = 1,
+): string => {
+  const parts: string[] = [];
+  if (platform !== "pc") parts.push(`platform=${platform}`);
+  if (mode !== "competitive") parts.push(`mode=${mode}`);
+  if (act) parts.push(`act=${encodeURIComponent(act)}`);
+  if (page > 1) parts.push(`page=${page}`);
+  return `/players/${puuid}` + (parts.length ? "?" + parts.join("&") : "");
 };
 export const playerLink = (puuid: string | null, name: string, tag: string) =>
   puuid && isPuuid(puuid)
