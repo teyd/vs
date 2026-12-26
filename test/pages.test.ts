@@ -640,6 +640,14 @@ describe("search form", () => {
       const staleRes = yield* get("/status/eu", staleApi);
       assert.strictEqual(staleRes.headers.get("cache-control"), "no-store");
       assert.strictEqual(cachedStale, false);
+      // Position jump reuses cached plain leaderboard HTML byte-for-byte.
+      const plainBoard = yield* get("/leaderboard/eu?page=2", api);
+      const jumpedCached = yield* get("/leaderboard/eu?position=109", api);
+      const jumpedFresh = yield* get("/leaderboard/eu?position=109", makeSampleApi());
+      assert.strictEqual(plainBoard.status, 200);
+      assert.strictEqual(jumpedCached.status, 200);
+      assert.strictEqual(jumpedCached.body, jumpedFresh.body);
+      assert.strictEqual(jumpedCached.headers.get("etag"), jumpedFresh.headers.get("etag"));
     }),
   );
 });

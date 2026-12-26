@@ -111,11 +111,7 @@ export const createGateway = (options: {
     const body = JSON.stringify(value);
     const { ttl, stale } = resource.kind === "leaderboard" && resource.act ? finishedBoard : lifetime[resource.kind];
     const entry = { body, fetchedAt: arrived, freshUntil: arrived + ttl, staleUntil: arrived + stale };
-    const saved = store.put(key, entry, arrived);
-    if (saved) {
-      lruSet(hot, key, { notFound: false, data: value, fetchedAt: arrived, freshUntil: entry.freshUntil }, MAX_HOT);
-    }
-    // A search and a direct visit return the same account. Share its original expiry.
+    // A search and a direct visit return the same account. Share its original expiry in one SQLite batch.
     if (resource.kind === "account" || resource.kind === "accountByPuuid") {
       const { puuid, name, tag } = value as Account;
       const alias =
@@ -123,13 +119,23 @@ export const createGateway = (options: {
           ? cacheKey({ kind: "accountByPuuid", puuid })
           : cacheKey({ kind: "account", name, tag });
       const aliasKey = `${source.kind}:${alias}`;
-      store.put(aliasKey, entry, arrived);
-      lruSet(
-        hot,
-        aliasKey,
-        { notFound: false, data: value, fetchedAt: arrived, freshUntil: entry.freshUntil },
-        MAX_HOT,
+      const saved = store.putMany(
+        [
+          [key, entry],
+          [aliasKey, entry],
+        ],
+        arrived,
       );
+      if (saved) {
+        const hotEntry = { notFound: false as const, data: value, fetchedAt: arrived, freshUntil: entry.freshUntil };
+        lruSet(hot, key, hotEntry, MAX_HOT);
+        lruSet(hot, aliasKey, hotEntry, MAX_HOT);
+      }
+    } else {
+      const saved = store.put(key, entry, arrived);
+      if (saved) {
+        lruSet(hot, key, { notFound: false, data: value, fetchedAt: arrived, freshUntil: entry.freshUntil }, MAX_HOT);
+      }
     }
     return readResult(value, arrived, false, entry.freshUntil);
   };

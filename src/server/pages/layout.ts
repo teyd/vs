@@ -132,5 +132,50 @@ export const renderDocument = (page: Page) =>
     ),
   );
 
-// Warm up Effect UI's synchronous renderer during isolate startup (1 s budget) instead of the first request (10 ms).
-Effect.runSync(renderDocument({ status: 200, title: "", description: "", cacheControl: NO_STORE, body: () => [] }));
+// Warm up Effect UI's synchronous renderer across all element kinds during isolate startup (1 s budget) instead of the first request (10 ms).
+Effect.runSync(
+  renderDocument({
+    status: 200,
+    title: "",
+    description: "",
+    cacheControl: NO_STORE,
+    body: (h) => [
+      h.h1(""),
+      h.h2(""),
+      h.form
+        .attrs({ method: "get", action: "/" })
+        .children([
+          h.label.children([h.select.attr("name", "a").children(h.option.attr("value", "").children(""))]),
+          h.input.attrs({ type: "number", name: "p" }).value(""),
+          h.button.attr("type", "submit").children(""),
+        ]),
+      h.dl.children([h.dt(""), h.dd("")]),
+      h.div
+        .class("scroll")
+        .children(
+          h.table.children([
+            h.thead.children(h.tr.children(h.th.attr("scope", "col").class("n").children(""))),
+            h.tbody.children(
+              h.tr.children([
+                h.td.class("n").children(h.bdi.attr("translate", "no").children("")),
+                h.td.children(h.time.attr("datetime", "").children("")),
+              ]),
+            ),
+          ]),
+        ),
+      h.figure.children([
+        h.figcaption(""),
+        h.svg
+          .attrs({ role: "img", width: "100%", height: "10" })
+          .children([
+            h.g
+              .attrs({ stroke: "#333", "stroke-width": "2" })
+              .children(h.line.attrs({ x1: "0", x2: "0", y1: "0", y2: "1" })),
+            h.circle.attrs({ cx: "0", cy: "0", r: "1" }),
+            h.svgText.attrs({ x: "0", y: "0" }).children(""),
+          ]),
+        h.details.children([h.summary(""), h.p("")]),
+      ]),
+    ],
+  }),
+);

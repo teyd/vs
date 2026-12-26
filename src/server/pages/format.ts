@@ -49,17 +49,22 @@ export const PLATFORM_NAMES: Record<Platform, string> = { pc: "PC", console: "Co
 export const platformOf = (value: string | null): Platform =>
   (PLATFORMS as ReadonlyArray<string>).includes(value ?? "") ? (value as Platform) : "pc";
 
-const query = (params: Record<string, string>): string => {
-  const text = new URLSearchParams(params).toString();
-  return text === "" ? "" : `?${text}`;
+export const playerPath = (puuid: string, platform: Platform = "pc", mode: Mode = "competitive"): string => {
+  if (platform === "pc" && mode === "competitive") return `/players/${puuid}`;
+  if (platform === "pc") return `/players/${puuid}?mode=${mode}`;
+  if (mode === "competitive") return `/players/${puuid}?platform=${platform}`;
+  return `/players/${puuid}?platform=${platform}&mode=${mode}`;
 };
-const platformParam = (platform: Platform): Record<string, string> => (platform === "pc" ? {} : { platform });
-
-export const playerPath = (puuid: string, platform: Platform = "pc", mode: Mode = "competitive"): string =>
-  `/players/${puuid}${query({ ...platformParam(platform), ...(mode === "competitive" ? {} : { mode }) })}`;
 export const playerLink = (puuid: string | null, name: string, tag: string) =>
-  puuid && isPuuid(puuid) ? playerPath(puuid.toLowerCase()) : `/search${query({ "riot-id": `${name}#${tag}` })}`;
+  puuid && isPuuid(puuid)
+    ? `/players/${puuid.toLowerCase()}`
+    : `/search?riot-id=${encodeURIComponent(`${name}#${tag}`).replaceAll("%20", "+")}`;
 export const matchPath = (region: string, matchId: string): string =>
   `/matches/${region}/${encodeURIComponent(matchId)}`;
-export const leaderboardPath = (region: string, platform: Platform = "pc", page = 1, act?: string): string =>
-  `/leaderboard/${region}${query({ ...platformParam(platform), ...(act ? { act } : {}), ...(page > 1 ? { page: String(page) } : {}) })}`;
+export const leaderboardPath = (region: string, platform: Platform = "pc", page = 1, act?: string): string => {
+  const parts: string[] = [];
+  if (platform !== "pc") parts.push(`platform=${platform}`);
+  if (act) parts.push(`act=${encodeURIComponent(act)}`);
+  if (page > 1) parts.push(`page=${page}`);
+  return parts.length === 0 ? `/leaderboard/${region}` : `/leaderboard/${region}?${parts.join("&")}`;
+};

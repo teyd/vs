@@ -5,7 +5,7 @@ import { errorBody, isStatsError } from "./backend.ts";
 import { aboutPage } from "./pages/about.ts";
 import { leaderboardPath, platformOf } from "./pages/format.ts";
 import { homePage, search } from "./pages/home.ts";
-import { NO_STORE, type Page, renderDocument, STYLE } from "./pages/layout.ts";
+import { NO_STORE, type Page, renderDocument } from "./pages/layout.ts";
 import { consoleLeaderboardPage, leaderboardPage } from "./pages/leaderboard.ts";
 import { matchPage } from "./pages/match.ts";
 import { playerPage } from "./pages/player.ts";
@@ -17,11 +17,8 @@ import { BOARD_SIZE, LEADERBOARD_PAGE_SIZE } from "./resource.ts";
 import type { StatsApi } from "./stats-api.ts";
 
 const encoder = new TextEncoder();
-let styleHash: Promise<string> | undefined;
-const hashStyle = () =>
-  (styleHash ??= crypto.subtle
-    .digest("SHA-256", encoder.encode(STYLE))
-    .then((digest) => btoa(String.fromCharCode(...new Uint8Array(digest)))));
+/** Precomputed SHA-256 of `STYLE` (verified by test/pages.test.ts) so cold isolates skip WebCrypto on headers. */
+const STYLE_HASH = "2q5ciNdJbKJSehy+nIwcgcF9lsF5p+VZ82gvkgKDSy4=";
 
 const ROBOTS = `User-agent: *
 Disallow: /players/
@@ -52,21 +49,15 @@ const matchesTag = (ifNoneMatch: string, etag: string): boolean => {
   return (ifNoneMatch.match(/(?:W\/)?"[^"]*"/g) ?? []).some((tag) => tag.replace(/^W\//, "") === opaque);
 };
 
-let cachedSecurityHeaders: Readonly<Record<string, string>> | undefined;
-const getSecurityHeaders = async (): Promise<Readonly<Record<string, string>>> => {
-  if (cachedSecurityHeaders !== undefined) return cachedSecurityHeaders;
-  const hash = await hashStyle();
-  cachedSecurityHeaders = {
-    "content-security-policy": `default-src 'none'; style-src 'sha256-${hash}'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
-    "x-content-type-options": "nosniff",
-    "x-frame-options": "DENY",
-    "referrer-policy": "same-origin",
-    "permissions-policy": "camera=(), geolocation=(), microphone=()",
-    "strict-transport-security": "max-age=31536000",
-    "cross-origin-opener-policy": "same-origin",
-    "cross-origin-resource-policy": "same-origin",
-  };
-  return cachedSecurityHeaders;
+const SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  "content-security-policy": `default-src 'none'; style-src 'sha256-${STYLE_HASH}'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "same-origin",
+  "permissions-policy": "camera=(), geolocation=(), microphone=()",
+  "strict-transport-security": "max-age=31536000",
+  "cross-origin-opener-policy": "same-origin",
+  "cross-origin-resource-policy": "same-origin",
 };
 
 const decodeSegment = (segment: string): string => {
@@ -189,10 +180,25 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
         ? Number(url.searchParams.get("page") ?? "1")
         : Math.ceil(position / LEADERBOARD_PAGE_SIZE);
     const query = { kind: "leaderboard", region, page, platform, ...(act ? { act } : {}) } as const;
+    const baseKey = `html:${rev}:board/${region}/${platform}/${act ?? "current"}/${page}/`;
+    if (position !== undefined && api.queryOrHtml) {
+      // Reuse the cached plain leaderboard page HTML for position jumps instead of re-rendering 900+ VNodes.
+      const res = await api.queryOrHtml<import("../shared/api.ts").LeaderboardPage>(query, baseKey);
+      if ("cached" in res) {
+        const patched = patchPositionHtml(res.cached.html, position);
+        if (patched !== null) {
+          const etag = await entityTag(patched);
+          return { cached: { ...res.cached, html: patched, etag } };
+        }
+        // Position not on this page (400): fall through to full render from data.
+        return leaderboardPage(region, platformOf(platform), await api.leaderboard(query), act, position);
+      }
+      return leaderboardPage(region, platformOf(platform), res.read, act, position);
+    }
     return fetchOrCached(
       api,
       query,
-      `html:${rev}:board/${region}/${platform}/${act ?? "current"}/${page}/${position ?? ""}`,
+      `${baseKey}${position ?? ""}`,
       () => api.leaderboard(query),
       (read) => leaderboardPage(region, platformOf(platform), read, act, position),
     );
@@ -208,14 +214,30 @@ interface Reply {
   readonly etag?: Promise<string>;
 }
 
+/** Patch a cached plain leaderboard page for a `?position=N` jump without re-rendering 900+ VNodes. */
+export const patchPositionHtml = (html: string, position: number): string | null => {
+  const rowNeedle = `<tr><td class="n">${position}</td>`;
+  const rowIdx = html.indexOf(rowNeedle);
+  if (rowIdx < 0) return null;
+  const inputNeedle = 'autocomplete="off" value>';
+  const inputIdx = html.indexOf(inputNeedle);
+  if (inputIdx < 0) return null;
+  return (
+    html.slice(0, inputIdx) +
+    `autocomplete="off" value="${position}">` +
+    html.slice(inputIdx + inputNeedle.length, rowIdx) +
+    `<tr id="position" aria-current="true"><td class="n">${position}</td>` +
+    html.slice(rowIdx + rowNeedle.length)
+  );
+};
+
 /** Cacheable 200s get an entity tag and answer a matching `If-None-Match` with 304. */
 const send = async (
   { status, contentType, body, headers, etag: precomputed }: Reply,
   ifNoneMatch?: string,
   onCache?: (etag: string) => void,
 ) => {
-  const sec = await getSecurityHeaders();
-  const all: Record<string, string> = { ...sec, ...headers, "content-type": contentType };
+  const all: Record<string, string> = { ...SECURITY_HEADERS, ...headers, "content-type": contentType };
   if (status !== 200 || headers["cache-control"] === NO_STORE) {
     return new Response(body, { status, headers: all });
   }
@@ -228,10 +250,9 @@ const send = async (
   return new Response(body, { status, headers: { ...all, etag } });
 };
 
-const sendCached = async (cached: CachedHtml, extra: Readonly<Record<string, string>>, ifNoneMatch?: string) => {
-  const sec = await getSecurityHeaders();
+const sendCached = (cached: CachedHtml, extra: Readonly<Record<string, string>>, ifNoneMatch?: string) => {
   const all: Record<string, string> = {
-    ...sec,
+    ...SECURITY_HEADERS,
     ...extra,
     ...cached.headers,
     "cache-control": cached.cacheControl,
@@ -291,7 +312,7 @@ export const handle = async (
   if ("location" in found) {
     return new Response(null, {
       status: 303,
-      headers: { ...(await getSecurityHeaders()), ...extra, location: found.location, "cache-control": NO_STORE },
+      headers: { ...SECURITY_HEADERS, ...extra, location: found.location, "cache-control": NO_STORE },
     });
   }
   if ("cached" in found) return sendCached(found.cached, extra, ifNoneMatch);

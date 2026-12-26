@@ -24,6 +24,7 @@ export const PRUNE_EVERY = 20;
 export interface Store {
   readonly get: (key: string) => Entry | undefined;
   readonly put: (key: string, entry: Entry, now: number) => boolean;
+  readonly putMany: (entries: ReadonlyArray<readonly [string, Entry]>, now: number) => boolean;
   /** Persisted 429 block, so an eviction does not forget a backoff. */
   readonly blockedUntil: () => number;
   readonly setBlockedUntil: (until: number) => void;
@@ -36,17 +37,21 @@ export const createStore = (
     pruneEvery: PRUNE_EVERY,
   },
 ): Store => {
-  sql.batch([
-    [
-      "CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, body TEXT, fetched_at REAL NOT NULL, fresh_until REAL NOT NULL, stale_until REAL NOT NULL) WITHOUT ROWID",
-      [],
-    ],
-    ["CREATE TABLE IF NOT EXISTS budget (id INTEGER PRIMARY KEY, blocked_until REAL NOT NULL)", []],
-    // Drop legacy 15k-chunk table if present to reclaim storage.
-    ["DROP TABLE IF EXISTS board_chunks", []],
-    ["CREATE INDEX IF NOT EXISTS cache_stale ON cache (stale_until)", []],
-    ["CREATE INDEX IF NOT EXISTS cache_fetched ON cache (fetched_at DESC)", []],
-  ]);
+  // Skip DDL transaction on cold DO wake-ups once the schema is already in place.
+  const ready = sql.run("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'cache_fetched'", []);
+  if (ready.length === 0) {
+    sql.batch([
+      [
+        "CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, body TEXT, fetched_at REAL NOT NULL, fresh_until REAL NOT NULL, stale_until REAL NOT NULL) WITHOUT ROWID",
+        [],
+      ],
+      ["CREATE TABLE IF NOT EXISTS budget (id INTEGER PRIMARY KEY, blocked_until REAL NOT NULL)", []],
+      // Drop legacy 15k-chunk table if present to reclaim storage.
+      ["DROP TABLE IF EXISTS board_chunks", []],
+      ["CREATE INDEX IF NOT EXISTS cache_stale ON cache (stale_until)", []],
+      ["CREATE INDEX IF NOT EXISTS cache_fetched ON cache (fetched_at DESC)", []],
+    ]);
+  }
   let puts = 0;
 
   const prune = (now: number) => {
@@ -76,6 +81,23 @@ export const createStore = (
       sql.run(
         "INSERT OR REPLACE INTO cache (key, body, fetched_at, fresh_until, stale_until) VALUES (?, NULLIF(?, ''), ?, ?, ?)",
         [key, entry.body ?? "", entry.fetchedAt, entry.freshUntil, entry.staleUntil],
+      );
+      return true;
+    },
+    putMany: (entries, now) => {
+      for (const [, entry] of entries) {
+        if (entry.body !== null && entry.body.length > MAX_BODY_CHARS) return false;
+      }
+      puts += entries.length;
+      if (puts >= options.pruneEvery) {
+        puts %= options.pruneEvery;
+        prune(now);
+      }
+      sql.batch(
+        entries.map(([key, entry]) => [
+          "INSERT OR REPLACE INTO cache (key, body, fetched_at, fresh_until, stale_until) VALUES (?, NULLIF(?, ''), ?, ?, ?)",
+          [key, entry.body ?? "", entry.fetchedAt, entry.freshUntil, entry.staleUntil],
+        ]),
       );
       return true;
     },
