@@ -1,8 +1,8 @@
 /**
  * Durable Object background coordinator for Riot ID name-history sampling.
  *
- * Runs at most ONE upstream request per alarm invocation, paced at <= 6/min (10 s)
- * and yielding to foreground traffic so the shared 30/min upstream budget is never starved.
+ * Runs at most ONE upstream request per alarm invocation (keeping alarm CPU <= ~4-5 ms),
+ * paced dynamically from the gateway's background token share (40% reserved for foreground traffic).
  */
 import { NotFound, type NameHistory, type Region, UpstreamBusy } from "../shared/api.ts";
 import type { Gateway } from "./gateway.ts";
@@ -18,7 +18,7 @@ import {
 } from "./name-history.ts";
 import type { Sql } from "./store.ts";
 
-export const NAME_JOB_PACE_MS = 10_000;
+export const NAME_JOB_PACE_MS = 1_500;
 const LIST_REFRESH_MS = 12 * 60 * 60_000;
 const RETRY_ERROR_MS = 60_000;
 const MAX_CACHED_PER_STEP = 6;
@@ -104,6 +104,8 @@ export const createNameJobs = (options: {
     return Number(rows[0]!["next_at"]);
   };
 
+  const nextDelay = () => Math.max(paceMs, gateway.backgroundReadyInMs?.() ?? 0);
+
   const scheduleNextIfAny = async () => {
     const at = nextAlarmAt();
     if (at !== null) await scheduleAlarm(at);
@@ -160,7 +162,7 @@ export const createNameJobs = (options: {
         const res = await gateway.read(resource, { background: true });
         const list = res.data as { readonly total: number; readonly matches: ReadonlyArray<StoredMatchStub> };
         const nextState = initNameJob(list.matches, list.total, now(), { probes, maxLookups });
-        const nextAt = nextState.done ? 0 : now() + paceMs;
+        const nextAt = nextState.done ? 0 : now() + nextDelay();
         saveRow({ puuid, region, state: nextState, updatedAt: nextState.updatedAt, nextAt });
         onUpdate?.(puuid);
       } catch (error) {
@@ -222,7 +224,7 @@ export const createNameJobs = (options: {
       if (cachedSteps >= MAX_CACHED_PER_STEP) break;
     }
 
-    const nextAt = state.done ? 0 : now() + paceMs;
+    const nextAt = state.done ? 0 : now() + nextDelay();
     saveRow({ puuid, region, state, updatedAt: state.updatedAt, nextAt });
     if (changed) onUpdate?.(puuid);
     await scheduleNextIfAny();

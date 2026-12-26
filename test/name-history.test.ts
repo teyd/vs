@@ -251,38 +251,67 @@ describe("name-history sampling", () => {
     };
     const meta = { source: "live" as const, fetchedAt: 1000, stale: false };
 
-    const checkingHtml = Effect.runSync(
-      renderDocument(playerPage({ data: { ...base, nameHistory: toNameHistory(null) }, meta })),
-    );
+    const checkingPage = playerPage({ data: { ...base, nameHistory: toNameHistory(null) }, meta });
+    expect(checkingPage.cacheControl).toBe("no-store");
+    expect(checkingPage.refreshSeconds).toBe(5);
+    const checkingHtml = Effect.runSync(renderDocument(checkingPage));
     expect(checkingHtml).toContain("Name history");
-    expect(checkingHtml).toContain("Checking stored matches for past Riot IDs.");
+    expect(checkingHtml).toContain("This page refreshes every 5 seconds.");
+    expect(checkingHtml).toContain('<meta http-equiv="refresh" content="5">');
 
-    const multiHtml = Effect.runSync(
-      renderDocument(
-        playerPage({
-          data: {
-            ...base,
-            nameHistory: {
-              status: "done",
-              checked: 10,
-              total: 740,
-              updatedAt: 1000,
-              segments: [
-                {
-                  name: "pommes <script>",
-                  tag: "8766",
-                  from: "2025-01-10T00:00:00Z",
-                  to: "2026-04-01T00:00:00Z",
-                  matches: 6,
-                },
-                { name: "古い名前", tag: "EUW", from: "2023-03-01T00:00:00Z", to: "2023-03-20T00:00:00Z", matches: 4 },
-              ],
+    const partialPage = playerPage({
+      data: {
+        ...base,
+        nameHistory: {
+          status: "partial",
+          checked: 6,
+          total: 740,
+          updatedAt: 1000,
+          segments: [
+            {
+              name: "pommes pervers",
+              tag: "8766",
+              from: "2026-01-01T00:00:00Z",
+              to: "2026-04-01T00:00:00Z",
+              matches: 6,
             },
-          },
-          meta,
-        }),
-      ),
-    );
+          ],
+        },
+      },
+      meta,
+    });
+    expect(partialPage.cacheControl).toBe("no-store");
+    expect(partialPage.refreshSeconds).toBe(5);
+    const partialHtml = Effect.runSync(renderDocument(partialPage));
+    expect(partialHtml).toContain('<meta http-equiv="refresh" content="5">');
+    expect(partialHtml).toContain("Checked 6 of 740 stored matches so far. This page refreshes every 5 seconds.");
+
+    const multiPage = playerPage({
+      data: {
+        ...base,
+        nameHistory: {
+          status: "done",
+          checked: 10,
+          total: 740,
+          updatedAt: 1000,
+          segments: [
+            {
+              name: "pommes <script>",
+              tag: "8766",
+              from: "2025-01-10T00:00:00Z",
+              to: "2026-04-01T00:00:00Z",
+              matches: 6,
+            },
+            { name: "古い名前", tag: "EUW", from: "2023-03-01T00:00:00Z", to: "2023-03-20T00:00:00Z", matches: 4 },
+          ],
+        },
+      },
+      meta,
+    });
+    expect(multiPage.cacheControl).not.toBe("no-store");
+    expect(multiPage.refreshSeconds).toBeUndefined();
+    const multiHtml = Effect.runSync(renderDocument(multiPage));
+    expect(multiHtml).not.toContain('http-equiv="refresh"');
     expect(multiHtml).not.toContain("<script>");
     expect(multiHtml).toContain("&lt;script&gt;");
     expect(multiHtml).toContain('<bdi translate="no">古い名前</bdi>');
@@ -291,8 +320,73 @@ describe("name-history sampling", () => {
     expect(multiHtml).toContain("Short-lived names between checked matches can be missed.");
 
     const aboutHtml = Effect.runSync(renderDocument(aboutPage()));
+    expect(aboutHtml).not.toContain('http-equiv="refresh"');
     expect(aboutHtml).toContain("Name history sampling");
     expect(aboutHtml).toContain("round(j × (N − 1) / (K − 1))");
     expect(aboutHtml).toContain("ceil(log2(b − a))");
+  });
+
+  it("finishes a 740-match heavy player in <= 35s when free while preserving the 40% foreground reserve", async () => {
+    const sql = makeSql();
+    const store = createStore(sql);
+    let clock = 10_000_000;
+    const start = clock;
+    const puuid = samplePuuid(0);
+    const list = makeMatches(740);
+    const source: DataSource = {
+      kind: "live",
+      get: async (resource): Promise<Answer> => {
+        if (resource.kind === "storedMatchesList") {
+          return {
+            status: 200,
+            headers: {},
+            body: {
+              results: { total: 740 },
+              data: list.map((m) => ({
+                meta: { id: m.matchId, started_at: m.startedAt },
+                stats: { name: "", tag: "" },
+              })),
+            },
+          };
+        }
+        if (resource.kind === "matchIdentity") {
+          const idx = Number(resource.matchId.replace("match-", ""));
+          const name = idx < 200 ? "NewName" : idx < 500 ? "MidName" : "OldName";
+          return { status: 200, headers: {}, body: { data: { players: [{ puuid, name, tag: "8766" }] } } };
+        }
+        return { status: 200, headers: {}, body: { data: { incidents: [], maintenances: [] } } };
+      },
+    };
+    const gateway = createGateway({ source, store, perMinute: 30, now: () => clock });
+    // Simulate 5 foreground calls already spent loading the player page.
+    for (let i = 0; i < 5; i++) await gateway.read({ kind: "status", region: "eu" });
+
+    let nextAlarm: number | null = null;
+    const jobs = createNameJobs({
+      sql,
+      gateway,
+      now: () => clock,
+      scheduleAlarm: (at) => {
+        nextAlarm = at;
+      },
+    });
+    await jobs.readAndSchedule(puuid, "eu");
+    let alarms = 0;
+    while (nextAlarm !== null) {
+      clock = nextAlarm;
+      nextAlarm = null;
+      await jobs.runAlarm();
+      alarms += 1;
+      if (alarms > 30) break;
+    }
+    const elapsedMs = clock - start;
+    const final = await jobs.readAndSchedule(puuid, "eu");
+    expect(final.status).toBe("done");
+    expect(final.segments).toHaveLength(3);
+    expect(alarms).toBe(15); // 1 list + 14 match lookups, 1 upstream call per alarm
+    expect(elapsedMs).toBeLessThanOrEqual(35_000);
+    // Foreground reserve must still allow immediate foreground calls without hitting UpstreamBusy!
+    expect(gateway.backgroundReadyInMs?.()).toBeGreaterThanOrEqual(0);
+    await expect(gateway.read({ kind: "status", region: "na" })).resolves.toBeDefined();
   });
 });

@@ -14,6 +14,7 @@ export interface Page {
   readonly title: string;
   readonly description: string;
   readonly cacheControl: string;
+  readonly refreshSeconds?: number;
   readonly headers?: Readonly<Record<string, string>>;
   readonly body: (h: H) => ReadonlyArray<Child>;
 }
@@ -34,12 +35,17 @@ const Document = Html.component({
   view: (h, model) => h.main.attr("id", "main").children((model as Page).body(h as H)),
 });
 
-export const renderDocument = (page: Page) =>
-  (
+export const renderDocument = (page: Page) => {
+  const refresh =
+    page.refreshSeconds !== undefined && page.refreshSeconds > 0
+      ? `<meta http-equiv="refresh" content="${Math.round(page.refreshSeconds)}">`
+      : "";
+  return (
     HtmlServer.renderToHtml(Document, page, { static: true, budget: 0 }) as Effect.Effect<HtmlServer.Rendered<Page>>
   ).pipe(
     Effect.map(
       ({ head, html, htmlAttributes }) =>
-        `<!doctype html><html ${htmlAttributes}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#121212"><link rel="icon" href="data:,">${head}<style>${STYLE}</style></head><body><div>${NAV_HTML}${html}${FOOTER_HTML}</div></body></html>`,
+        `<!doctype html><html ${htmlAttributes}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#121212"><link rel="icon" href="data:,">${head}${refresh}<style>${STYLE}</style></head><body><div>${NAV_HTML}${html}${FOOTER_HTML}</div></body></html>`,
     ),
   );
+};

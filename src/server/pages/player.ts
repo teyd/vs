@@ -248,6 +248,8 @@ const nameRange = (from: string, to: string): string => {
   return a === b ? `seen in matches in ${a}` : `seen in matches between ${a} and ${b}`;
 };
 
+const NAME_REFRESH_SECONDS = 5;
+
 const nameHistorySection = (h: H, history: NameHistory): Child => {
   const checked = formatNumber(history.checked);
   const total = formatNumber(history.total);
@@ -257,7 +259,7 @@ const nameHistorySection = (h: H, history: NameHistory): Child => {
     .children([
       h.h2.attr("id", "names").children("Name history"),
       history.status === "checking"
-        ? h.p("Checking stored matches for past Riot IDs. Reload shortly.")
+        ? h.p(`Checking stored matches for past Riot IDs. This page refreshes every ${NAME_REFRESH_SECONDS} seconds.`)
         : history.status === "empty"
           ? h.p(
               history.total === 0
@@ -280,7 +282,7 @@ const nameHistorySection = (h: H, history: NameHistory): Child => {
                 ]),
               h.p(
                 history.status === "partial"
-                  ? `Matched in ${checked} of ${total} stored matches checked so far. Name checks are still running — reload shortly. ${caveat}`
+                  ? `Checked ${checked} of ${total} stored matches so far. This page refreshes every ${NAME_REFRESH_SECONDS} seconds. ${caveat}`
                   : history.segments.length === 1
                     ? `No name changes seen in ${checked} of ${total} stored matches checked. ${caveat}`
                     : `Based on ${checked} of ${total} stored matches checked. ${caveat}`,
@@ -304,11 +306,13 @@ export const playerPage = ({ data, meta }: Read<PlayerOverview>): Page => {
           : show(value),
       ]);
   };
+  const checkingNames = data.nameHistory?.status === "checking" || data.nameHistory?.status === "partial";
   return {
     status: 200,
     title: `${riotId} – ${(data.modes ?? MODES)[data.mode] ?? data.mode} stats`,
     description: `Rank, act history and ${(data.modes ?? MODES)[data.mode] ?? data.mode} matches of ${riotId}.`,
-    cacheControl: meta.stale || data.unavailable.length > 0 ? NO_STORE : CACHE_LIVE,
+    cacheControl: meta.stale || data.unavailable.length > 0 || checkingNames ? NO_STORE : CACHE_LIVE,
+    ...(checkingNames ? { refreshSeconds: NAME_REFRESH_SECONDS } : {}),
     body: (h) => [
       h.h1.children([riotName(h, account.name), h.span.attr("translate", "no").children(`#${account.tag}`)]),
       h.p(

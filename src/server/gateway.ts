@@ -10,6 +10,7 @@ export type GatewayError = NotFound | UpstreamBusy | UpstreamError;
 export interface Gateway {
   readonly read: (resource: Resource, options?: { readonly background?: boolean }) => Promise<Read<unknown>>;
   readonly hasFresh?: (resource: Resource) => boolean;
+  readonly backgroundReadyInMs?: () => number;
 }
 
 const MAX_HOT = 64;
@@ -192,6 +193,11 @@ export const createGateway = (options: {
   };
 
   return {
+    backgroundReadyInMs: () => {
+      const reserve = Math.max(1, Math.floor(perMinute * 0.4));
+      const check = take(budget, now(), 1 + reserve);
+      return check.granted ? 0 : check.retryAfterMs;
+    },
     hasFresh: (resource) => {
       const key = `${source.kind}:${cacheKey(resource)}`;
       const t = now();
