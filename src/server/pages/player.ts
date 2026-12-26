@@ -66,11 +66,16 @@ const acts = (h: H, rank: Rank) => {
       ]);
 };
 
-const result = (h: H, match?: MatchSummary) => {
+const result = (
+  h: H,
+  tdWin: ReturnType<H["td"]["class"]>,
+  tdLoss: ReturnType<H["td"]["class"]>,
+  match?: MatchSummary,
+) => {
   if (!match?.score) return h.td("—");
   const [own, other] = match.score;
   const word = own > other ? "Won" : own < other ? "Lost" : "Draw";
-  return h.td.class(own > other ? "win" : own < other ? "loss" : "").children(`${word} ${own}:${other}`);
+  return (own > other ? tdWin : own < other ? tdLoss : h.td).children(`${word} ${own}:${other}`);
 };
 
 export interface MatchRow {
@@ -118,6 +123,8 @@ const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOv
   const details = more.includes(mode) ? h.details.attr("open", "") : h.details;
   const gaps = rows.some((row) => !row.match);
   const tdN = h.td.class("n");
+  const tdWin = h.td.class("win");
+  const tdLoss = h.td.class("loss");
   return h.section.attr("aria-labelledby", "matches").children([
     h.h2.attr("id", "matches").children("Match history"),
     h.nav
@@ -160,7 +167,7 @@ const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOv
           rows: rows.map(({ matchId: id, date, map, match, rating }) => {
             return h.tr.children([
               h.td.children(h.a.attr("href", matchPath(region, id)).children(map)),
-              !ffa && result(h, match),
+              !ffa && result(h, tdWin, tdLoss, match),
               ranked && tdN.children(rating ? change(h, rating.rrChange) : ""),
               ranked && tdN.children(String(rating?.rr ?? "")),
               h.td(match?.agent || "—"),

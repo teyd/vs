@@ -54,6 +54,11 @@ export const roundGroups = ({ queueId, rounds }: Pick<MatchDetail, "queueId" | "
 
 export const pins = (h: H, data: MatchDetail) => {
   const unknown = data.rounds.filter((r) => reason(r.result) === "?");
+  const divPins = h.div.class("pins");
+  const divImg = h.div.attr("role", "img");
+  const divLoss = h.div.class("loss");
+  const divBlue = h.div.class("blue");
+  const star = h.div("*");
   return h.section.children([
     h.h2("Rounds"),
     h.small.children([
@@ -65,24 +70,18 @@ export const pins = (h: H, data: MatchDetail) => {
       unknown.length > 0 && "  ? Other or missing",
     ]),
     ...roundGroups(data).map(({ title, rounds }) =>
-      h.figure.key(title || "all").children([
+      h.figure.children([
         title !== "" && h.figcaption(title),
-        h.div.class("pins").children(
+        divPins.children(
           rounds.map((r) => {
             const team = r.winningTeam === "Red" ? "R" : r.winningTeam === "Blue" ? "B" : "?";
-            return h.div
-              .key(String(r.number))
-              .attr("role", "img")
+            const badge = team === "R" ? divLoss : team === "B" ? divBlue : h.div;
+            return divImg
               .attr(
                 "aria-label",
                 `Round ${r.number}: ${team === "?" ? "Unknown team" : r.winningTeam}, ${r.result || "unknown result"}`,
               )
-              .children([
-                h.small(String(r.number)),
-                h.div
-                  .class(team === "R" ? "loss" : team === "B" ? "blue" : "")
-                  .children([h.div("*"), h.b(team), h.br, reason(r.result)]),
-              ]);
+              .children([h.small(String(r.number)), badge.children([star, h.b(team), h.br, reason(r.result)])]);
           }),
         ),
       ]),

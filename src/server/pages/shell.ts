@@ -93,3 +93,87 @@ export const LOADING_HTML =
   `<style>${STYLE}</style></head><body><div>${NAV_HTML}` +
   '<main id="main"><h1>Loading…</h1><p>Fetching data, this page refreshes itself.</p></main>' +
   `${FOOTER_HTML}</div></body></html>`;
+
+const ESC_TEXT = /[&<>]/g;
+const ESC_ATTR = /[&<>"]/g;
+const ESC_MAP: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
+const escText = (s: string) => (ESC_TEXT.test(s) ? s.replace(ESC_TEXT, (c) => ESC_MAP[c]!) : s);
+const escAttr = (s: string) => (ESC_ATTR.test(s) ? s.replace(ESC_ATTR, (c) => ESC_MAP[c]!) : s);
+
+const staticDoc = (title: string, description: string, mainHtml: string): string =>
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#121212"><link rel="icon" href="data:,"><title>${escText(title)}</title><meta name="description" content="${escAttr(description)}"><style>${STYLE}</style></head><body><div>${NAV_HTML}<main id="main">${mainHtml}</main>${FOOTER_HTML}</div></body></html>`;
+
+export interface StaticReply {
+  readonly status: number;
+  readonly body: string;
+  readonly headers?: Readonly<Record<string, string>>;
+}
+
+export const statusPageHtml = (
+  status: number,
+  title: string,
+  text: string,
+  headers?: Readonly<Record<string, string>>,
+): StaticReply => ({
+  status,
+  body: staticDoc(
+    title,
+    text,
+    `<h1>${escText(title)}</h1><p>${escText(text)}</p><p><a href="/">Search for a player</a></p>`,
+  ),
+  ...(headers ? { headers } : {}),
+});
+
+export const homeErrorHtml = (
+  value: string,
+  error: string,
+  status = 400,
+  headers?: Readonly<Record<string, string>>,
+): StaticReply => ({
+  status,
+  body: staticDoc(
+    "Check your search",
+    "Look up a Valorant player's rank, rating history and recent matches.",
+    `<h1>Valorant player stats</h1>` +
+      `<p>Enter a Riot ID as name#tag to see rank, rating history and recent matches.</p>` +
+      `<form action="/search" method="get">` +
+      `<p><label for="riot-id">Riot ID</label><br>` +
+      `<input id="riot-id" name="riot-id" type="text" required placeholder="name#tag" maxlength="80" autocomplete="off" autocapitalize="off" spellcheck="false" aria-invalid="true" aria-describedby="riot-id-error" autofocus value="${escAttr(value)}">` +
+      `<span role="alert" id="riot-id-error" class="loss error">${escText(error)}</span></p>` +
+      `<p><button type="submit">Search player</button></p></form>`,
+  ),
+  ...(headers ? { headers } : {}),
+});
+
+const PREMIER_REGIONS: ReadonlyArray<readonly [string, string]> = [
+  ["na", "North America"],
+  ["eu", "Europe"],
+  ["ap", "Asia Pacific"],
+  ["kr", "Korea"],
+  ["br", "Brazil"],
+  ["latam", "Latin America"],
+];
+
+export const premierErrorHtml = (name: string, tag: string, region: string, status: number): StaticReply => {
+  const alert =
+    status === 404
+      ? "Team not found. Check the exact name, tag and region."
+      : "Enter a team name, a tag of up to 8 letters or digits and a valid region.";
+  const options = PREMIER_REGIONS.map(
+    ([r, label]) => `<option value="${r}"${region === r ? " selected" : ""}>${label}</option>`,
+  ).join("");
+  return {
+    status,
+    body: staticDoc(
+      "Premier team search",
+      "Find a Premier team by name, tag and region.",
+      `<h1>Premier team search</h1>` +
+        `<p class="loss" role="alert">${alert}</p>` +
+        `<form action="/premier/search" method="get">` +
+        `<p><label for="name">Team name</label><br><input type="text" required autocomplete="off" spellcheck="false" maxlength="64" id="name" name="name" value="${escAttr(name)}"></p>` +
+        `<p><label for="tag">Tag</label><br><input type="text" required autocomplete="off" spellcheck="false" maxlength="16" id="tag" name="tag" value="${escAttr(tag)}"></p>` +
+        `<p><label for="region">Region</label><br><select id="region" name="region">${options}</select></p>` +
+        `<button type="submit">Find team</button></form>`,
+    ),
+  };
+};

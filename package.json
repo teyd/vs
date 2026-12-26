@@ -4,15 +4,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "alchemy dev",
+    "build:assets": "node scripts/build-assets.ts",
+    "dev": "pnpm run build:assets && alchemy dev",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
     "lint": "oxlint",
     "typecheck": "tsc --noEmit",
     "check": "pnpm format:check && pnpm lint && pnpm typecheck",
     "test": "vitest run",
-    "plan": "alchemy plan --stage prod",
-    "deploy": "pnpm check && pnpm test && alchemy deploy --stage prod"
+    "plan": "pnpm run build:assets && alchemy plan --stage prod",
+    "deploy": "pnpm check && pnpm test && pnpm run build:assets && alchemy deploy --stage prod"
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "2.0.0-beta.88",

@@ -165,3 +165,63 @@ it("keeps only the requested player's accolades, including unnamed awards", () =
     true,
   );
 });
+
+it("validates match rounds/kills and queue maps without leaking response values", () => {
+  const mr = { kind: "match", region: "eu", matchId: sampleMatchId(0) } as const;
+  const base = structuredClone(sampleBody(mr)) as { data: Record<string, unknown> };
+  const badRound = decodeResource(mr, { data: { ...base.data, rounds: [{ id: "bad-round", winning_team: "Red" }] } });
+  expect(Result.isFailure(badRound)).toBe(true);
+  expect(Result.isFailure(badRound) ? badRound.failure : "").toBe('at ["data"]["rounds"][0]["id"]');
+  expect(Result.isFailure(badRound) ? badRound.failure : "").not.toContain("bad-round");
+
+  const badKill = decodeResource(mr, {
+    data: {
+      ...base.data,
+      kills: [
+        {
+          killer: { puuid: "secret-id", team: "Red" },
+          victim: { puuid: "b", team: "Blue" },
+          round: 0,
+          time_in_round_in_ms: "NaN",
+        },
+      ],
+    },
+  });
+  expect(Result.isFailure(badKill)).toBe(true);
+  expect(Result.isFailure(badKill) ? badKill.failure : "").toBe('at ["data"]["kills"][0]["time_in_round_in_ms"]');
+  expect(Result.isFailure(badKill) ? badKill.failure : "").not.toContain("secret-id");
+
+  const qr = { kind: "queues", region: "eu" } as const;
+  const goodQ = decodeResource(qr, {
+    data: [
+      {
+        mode: "Competitive",
+        mode_id: "competitive",
+        enabled: true,
+        ranked: true,
+        party_size: { min: 1, max: 5, invalid: [4] },
+        maps: [
+          { enabled: true, map: { name: "Ascent" } },
+          { enabled: false, map: { name: null } },
+        ],
+      },
+    ],
+  });
+  expect(Result.isSuccess(goodQ)).toBe(true);
+
+  const badQ = decodeResource(qr, {
+    data: [
+      {
+        mode: "Competitive",
+        mode_id: "competitive",
+        enabled: true,
+        ranked: true,
+        party_size: { min: 1, max: 5, invalid: [4] },
+        maps: [{ enabled: true, map: { name: 99999 } }],
+      },
+    ],
+  });
+  expect(Result.isFailure(badQ)).toBe(true);
+  expect(Result.isFailure(badQ) ? badQ.failure : "").toBe('at ["data"][0]["maps"][0]["map"]["name"]');
+  expect(Result.isFailure(badQ) ? badQ.failure : "").not.toContain("99999");
+});

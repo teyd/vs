@@ -3,21 +3,22 @@ import { leadChart } from "./charts.ts";
 import type { MatchDetail, MatchPlayer, Read, Team } from "../../shared/api.ts";
 import { formatNumber, percent, playerLink, ratio, REGION_NAMES } from "./format.ts";
 import { type H, NO_STORE, type Page, CACHE_MATCH } from "./layout.ts";
-import { dataNotices, riotName, table, time } from "./parts.ts";
-
-const playerCell = (h: H, player: MatchPlayer) =>
-  h.td.children(
-    player.name === null || player.tag === null
-      ? "Hidden player"
-      : h.a
-          .attr("href", playerLink(player.puuid, player.name, player.tag))
-          .children([riotName(h, player.name), h.span.children(`#${player.tag}`)]),
-  );
+import { dataNotices, table, time } from "./parts.ts";
 
 /** `team` is null in free-for-all modes, where the upstream gives every player a team of their own. */
 const scoreboard = (h: H, team: Team | null, players: MatchDetail["players"], rounds: number) => {
   const title = team === null ? "Players" : `${team.teamId} team`;
-  return h.section.key(team?.teamId ?? "all").children([
+  const tdN = h.td.class("n");
+  const bdiNo = h.bdi.attr("translate", "no");
+  const playerCell = (player: MatchPlayer) =>
+    h.td.children(
+      player.name === null || player.tag === null
+        ? "Hidden player"
+        : h.a
+            .attr("href", playerLink(player.puuid, player.name, player.tag))
+            .children([bdiNo.children(player.name), h.span(`#${player.tag}`)]),
+    );
+  return h.section.children([
     h.h2.children(
       team === null
         ? title
@@ -52,35 +53,26 @@ const scoreboard = (h: H, team: Team | null, players: MatchDetail["players"], ro
       rows: players
         .filter((player) => team === null || player.teamId === team.teamId)
         .toSorted((a, b) => b.stats.score - a.stats.score)
-        .map((player, index) => {
+        .map((player) => {
           const s = player.stats;
-          const metrics = rounds
-            ? [
-                formatNumber(s.damageDealt / rounds),
-                String(player.rounds?.firstBloods ?? "—"),
-                String(player.rounds?.multiKills ?? "—"),
-              ]
-            : [];
-          const numbers = [
-            formatNumber(team === null ? s.score : s.score / Math.max(1, rounds)),
-            String(s.kills),
-            String(s.deaths),
-            String(s.assists),
-            ratio(s.kills, s.deaths),
-            percent(s.headshots, s.headshots + s.bodyshots + s.legshots),
-            formatNumber(s.damageDealt),
-          ];
-          return h.tr.key(String(index)).children([
-            playerCell(h, player),
-            ...metrics.map((value, i) =>
-              h.td
-                .key("round" + i)
-                .class("n")
-                .children(value),
-            ),
+          return h.tr.children([
+            playerCell(player),
+            ...(rounds
+              ? [
+                  tdN.children(formatNumber(s.damageDealt / rounds)),
+                  tdN.children(String(player.rounds?.firstBloods ?? "—")),
+                  tdN.children(String(player.rounds?.multiKills ?? "—")),
+                ]
+              : []),
             h.td(player.agent),
             h.td(player.tier.name),
-            ...numbers.map((value, i) => h.td.key(String(i)).class("n").children(value)),
+            tdN.children(formatNumber(team === null ? s.score : s.score / Math.max(1, rounds))),
+            tdN.children(String(s.kills)),
+            tdN.children(String(s.deaths)),
+            tdN.children(String(s.assists)),
+            tdN.children(ratio(s.kills, s.deaths)),
+            tdN.children(percent(s.headshots, s.headshots + s.bodyshots + s.legshots)),
+            tdN.children(formatNumber(s.damageDealt)),
           ]);
         }),
     }),

@@ -57,5 +57,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Build static assets
+        run: pnpm run build:assets
+
       - name: Deploy with Alchemy
         run: pnpm exec alchemy deploy --stage prod --no-input --yes

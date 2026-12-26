@@ -21,7 +21,7 @@ export const premierForm = (name = "", tag = "", region = "eu", status = 200): P
             : "Enter a team name, a tag of up to 8 letters or digits and a valid region.",
         ),
     h.form
-      .attr("action", "/premier")
+      .attr("action", "/premier/search")
       .attr("method", "get")
       .children([
         ...(["name", "tag"] as const).map((field) =>

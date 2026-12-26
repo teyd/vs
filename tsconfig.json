@@ -14,5 +14,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "test", "env.d.ts", "alchemy.run.ts"]
+  "include": ["src", "scripts", "test", "env.d.ts", "alchemy.run.ts"]
 }

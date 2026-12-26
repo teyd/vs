@@ -1,9 +1,27 @@
 /** Maps a request to a page and its response: status, cache and security headers. */
-import { type CachedHtml, NotFound, type Query, type Read, REGIONS, type RouteDescriptor } from "../shared/api.ts";
+import {
+  type CachedHtml,
+  type ErrorBody,
+  isRiotName,
+  isRiotTag,
+  NotFound,
+  type Query,
+  type Read,
+  REGIONS,
+  type RouteDescriptor,
+} from "../shared/api.ts";
 import { errorBody, isStatsError } from "./backend.ts";
-import { leaderboardPath, platformOf } from "./pages/format.ts";
+import { leaderboardPath, platformOf, playerPath, REGION_NAMES } from "./pages/format.ts";
 import type { Page } from "./pages/layout.ts";
-import { LOADING_HTML, NO_STORE, STYLE_HASH } from "./pages/shell.ts";
+import {
+  homeErrorHtml,
+  LOADING_HTML,
+  NO_STORE,
+  premierErrorHtml,
+  type StaticReply,
+  statusPageHtml,
+  STYLE_HASH,
+} from "./pages/shell.ts";
 import { BOARD_SIZE, LEADERBOARD_PAGE_SIZE } from "./resource.ts";
 import type { StatsApi } from "./stats-api.ts";
 
@@ -49,6 +67,82 @@ const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "cross-origin-resource-policy": "same-origin",
 };
 
+const waitText = (seconds: number): string => (seconds === 1 ? "1 second" : `${seconds} seconds`);
+
+const sectionMessage = (error: ErrorBody): string => {
+  switch (error._tag) {
+    case "NotFound":
+      return "There is no data here for this player.";
+    case "RateLimited":
+    case "UpstreamBusy":
+      return `The request limit is used up. Reload in ${waitText(error.retryAfterSeconds)}.`;
+    case "UpstreamError":
+      return "The data source did not answer properly. Reload in a moment.";
+    case "InvalidRequest":
+      return "This could not be requested.";
+  }
+};
+
+const staticError = (error: ErrorBody): StaticReply => {
+  switch (error._tag) {
+    case "NotFound":
+      return statusPageHtml(404, "Not found", "Nothing matches this address. Check the address, then search again.");
+    case "RateLimited":
+      return statusPageHtml(429, "Too many requests", sectionMessage(error), {
+        "retry-after": String(error.retryAfterSeconds),
+      });
+    case "UpstreamBusy":
+      return statusPageHtml(503, "Data source busy", sectionMessage(error), {
+        "retry-after": String(error.retryAfterSeconds),
+      });
+    case "UpstreamError":
+      return statusPageHtml(
+        502,
+        "Data source unavailable",
+        error.message.startsWith("Account ") ? error.message : sectionMessage(error),
+      );
+    case "InvalidRequest":
+      return statusPageHtml(400, "Invalid request", `The address has a problem: ${error.message}.`);
+  }
+};
+
+const parseRiotId = (value: string): { readonly name: string; readonly tag: string } | string => {
+  const hash = value.lastIndexOf("#");
+  if (hash < 0) return "Add the tag after a #, like name#tag.";
+  const name = value.slice(0, hash).trim();
+  const tag = value.slice(hash + 1).trim();
+  if (!isRiotName(name)) return "Before the #, enter a name of 1 to 32 characters without / # or ?.";
+  if (!isRiotTag(tag)) return "After the #, enter a tag of 1 to 8 letters or digits.";
+  return { name, tag };
+};
+
+const handleSearch = async (params: URLSearchParams, api: StatsApi): Promise<Resolved> => {
+  const value = (params.get("riot-id") ?? "").trim();
+  const parsed = parseRiotId(value);
+  if (typeof parsed === "string") return { staticReply: homeErrorHtml(value, parsed) };
+  try {
+    const { data } = await api.account(parsed);
+    return { location: playerPath(data.puuid) };
+  } catch (error) {
+    if (!isStatsError(error)) throw error;
+    const body = errorBody(error);
+    const err = staticError(body);
+    const message = body._tag === "NotFound" ? "Player not found. Check the name and tag." : sectionMessage(body);
+    return { staticReply: homeErrorHtml(value, message, err.status, err.headers) };
+  }
+};
+
+const handlePremierSearch = async (params: URLSearchParams): Promise<Resolved> => {
+  if (!params.size) return (await import("./pages/premier.ts")).premierForm();
+  const name = params.get("name")?.trim() ?? "";
+  const tag = params.get("tag")?.trim().replace(/^#/, "") ?? "";
+  const region = params.get("region") ?? "";
+  if (!isRiotName(name) || !isRiotTag(tag) || !Object.hasOwn(REGION_NAMES, region)) {
+    return { staticReply: premierErrorHtml(name.slice(0, 64), tag.slice(0, 16), region, 400) };
+  }
+  return { location: `/premier/${region}/${encodeURIComponent(name)}/${encodeURIComponent(tag)}` };
+};
+
 const decodeSegment = (segment: string): string => {
   try {
     return decodeURIComponent(segment);
@@ -61,6 +155,7 @@ type Resolved =
   | Page
   | { readonly location: string }
   | { readonly loading: true }
+  | { readonly staticReply: StaticReply }
   | { readonly cached: CachedHtml; readonly cacheable: boolean };
 
 /** Patch a cached plain leaderboard page for a `?position=N` jump without re-rendering 900+ VNodes. */
@@ -104,7 +199,7 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
 
   if (url.pathname === "/") return (await import("./pages/home.ts")).homePage();
   if (url.pathname === "/about") return (await import("./pages/about.ts")).aboutPage(revision);
-  if (url.pathname === "/search") return (await import("./pages/home.ts")).search(url.searchParams, api);
+  if (url.pathname === "/search") return handleSearch(url.searchParams, api);
   if (url.pathname === "/leaderboard") return { location: leaderboardPath("eu") };
 
   const isRegion = (REGIONS as ReadonlyArray<string>).includes(region);
@@ -112,7 +207,7 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
     return (await import("./pages/leaderboard.ts")).consoleLeaderboardPage(region);
   }
 
-  if (url.pathname === "/premier") return (await import("./pages/premier.ts")).premierSearch(url.searchParams);
+  if (url.pathname === "/premier" || url.pathname === "/premier/search") return handlePremierSearch(url.searchParams);
   if (kind === "status" && parts.length === 2) {
     return swrOrDirect(
       api,
@@ -135,7 +230,7 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
         async (read) => (await import("./pages/premier.ts")).premierPage(region, read),
       );
     } catch (error) {
-      if (error instanceof NotFound) return (await import("./pages/premier.ts")).premierForm(first, tag, region, 404);
+      if (error instanceof NotFound) return { staticReply: premierErrorHtml(first, tag, region, 404) };
       throw error;
     }
   }
@@ -178,10 +273,7 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
     const raw = url.searchParams.get("position");
     const position = raw ? Number(raw) : undefined;
     if (raw && (!/^[1-9]\d{0,4}$/.test(raw) || Number(raw) > BOARD_SIZE)) {
-      return (await import("./pages/status.ts")).errorPage({
-        _tag: "InvalidRequest",
-        message: "choose a position from 1 to 15,000",
-      });
+      return { staticReply: staticError({ _tag: "InvalidRequest", message: "choose a position from 1 to 15,000" }) };
     }
     const act = url.searchParams.get("act") || undefined;
     const page =
@@ -214,7 +306,13 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
       position,
     );
   }
-  return (await import("./pages/status.ts")).notFoundPage();
+  return {
+    staticReply: statusPageHtml(
+      404,
+      "Not found",
+      "Nothing matches this address. Check the address, then search again.",
+    ),
+  };
 };
 
 interface Reply {
@@ -238,6 +336,18 @@ const send = async ({ status, contentType, body, headers, etag: precomputed }: R
   }
   return new Response(body, { status, headers: { ...all, etag } });
 };
+
+const sendStatic = (reply: StaticReply, extra: Readonly<Record<string, string>>) =>
+  new Response(reply.body, {
+    status: reply.status,
+    headers: {
+      ...SECURITY_HEADERS,
+      ...extra,
+      "cache-control": NO_STORE,
+      ...reply.headers,
+      "content-type": "text/html; charset=utf-8",
+    },
+  });
 
 const sendCached = (
   cached: CachedHtml,
@@ -287,7 +397,10 @@ export const handle = async (
     ? { "x-robots-tag": "noindex" }
     : {};
   if (method !== "GET" && method !== "HEAD") {
-    return send(await render((await import("./pages/status.ts")).methodNotAllowedPage(), extra), undefined);
+    return sendStatic(
+      statusPageHtml(405, "Method not allowed", "Pages on this site can only be read.", { allow: "GET, HEAD" }),
+      extra,
+    );
   }
   if (url.pathname === "/robots.txt") {
     robotsTag ??= entityTag(ROBOTS);
@@ -306,12 +419,13 @@ export const handle = async (
   try {
     found = await resolve(url, api, revision);
   } catch (error) {
-    const statusPages = await import("./pages/status.ts");
     if (isStatsError(error)) {
-      found = statusPages.errorPage(errorBody(error));
+      found = { staticReply: staticError(errorBody(error)) };
     } else {
       console.error(error);
-      found = statusPages.crashedPage();
+      found = {
+        staticReply: statusPageHtml(500, "Something went wrong", "This page could not be built. Reload in a moment."),
+      };
     }
   }
   if ("location" in found) {
@@ -331,6 +445,7 @@ export const handle = async (
       },
     });
   }
+  if ("staticReply" in found) return sendStatic(found.staticReply, extra);
   if ("cached" in found) return sendCached(found.cached, found.cacheable, extra, ifNoneMatch);
   return send(await render(found, extra), ifNoneMatch);
 };

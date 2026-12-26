@@ -113,7 +113,7 @@ const Match = Schema.Struct({
   }),
   players: Schema.Array(Player),
   teams: Schema.Array(Schema.Struct({ team_id: S, won: B, rounds: Schema.Struct({ won: N, lost: N }) })),
-  rounds: Schema.Array(Schema.Struct({ id: N, winning_team: S, winning_team_role: maybe(S), result: maybe(S) })),
+  rounds: Schema.Unknown,
 });
 
 const MatchListBody = Schema.Struct({
@@ -125,41 +125,140 @@ const MatchListBody = Schema.Struct({
     }),
   ),
 });
-const Actor = Schema.Struct({ puuid: S, team: S });
-const Kill = Schema.Struct({ killer: Actor, victim: Actor, round: N, time_in_round_in_ms: N });
 
-// Aggregate before redacting identities. Never send the event log across RPC.
-const roundStats = (kills: ReadonlyArray<typeof Kill.Type>, rounds: typeof Match.Type.rounds) => {
-  const totals = new Map<string, { firstBloods: number; multiKills: number }>();
-  const byRound = new Map(
-    rounds.map(({ id }) => [
-      id,
-      {
-        first: null as typeof Kill.Type | null,
-        counts: new Map<string, number>(),
-      },
-    ]),
-  );
-  for (const event of kills) {
-    const { killer, victim } = event;
-    const round = byRound.get(event.round);
-    if (!round || !killer.puuid || !victim.puuid || killer.puuid === victim.puuid || killer.team === victim.team)
-      continue;
-    if (!round.first || event.time_in_round_in_ms < round.first.time_in_round_in_ms) round.first = event;
-    round.counts.set(killer.puuid, (round.counts.get(killer.puuid) ?? 0) + 1);
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+interface RawRound {
+  readonly id: number;
+  readonly winning_team: string;
+  readonly winning_team_role: string | null;
+  readonly result: string;
+}
+
+const validateRounds = (raw: unknown): Result.Result<RawRound[], string> => {
+  if (!Array.isArray(raw)) return Result.fail('at ["data"]["rounds"]');
+  const out: RawRound[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const r = raw[i];
+    if (!isObj(r)) return Result.fail(`at ["data"]["rounds"][${i}]`);
+    const id = r["id"];
+    if (!isNum(id)) return Result.fail(`at ["data"]["rounds"][${i}]["id"]`);
+    const winning_team = r["winning_team"];
+    if (typeof winning_team !== "string") return Result.fail(`at ["data"]["rounds"][${i}]["winning_team"]`);
+    const role = r["winning_team_role"];
+    if (role !== undefined && role !== null && typeof role !== "string")
+      return Result.fail(`at ["data"]["rounds"][${i}]["winning_team_role"]`);
+    const result = r["result"];
+    if (result !== undefined && result !== null && typeof result !== "string")
+      return Result.fail(`at ["data"]["rounds"][${i}]["result"]`);
+    out.push({ id, winning_team, winning_team_role: role ?? null, result: result ?? "" });
   }
-  for (const { first, counts } of byRound.values()) {
+  return Result.succeed(out);
+};
+
+// Validate kills in a tight loop and aggregate before redacting identities. Never send the event log across RPC.
+const validateAndAggregateKills = (
+  raw: unknown,
+  rounds: ReadonlyArray<RawRound>,
+  aggregate: boolean,
+): Result.Result<Map<string, { firstBloods: number; multiKills: number }> | null, string> => {
+  if (raw === undefined || raw === null) return Result.succeed(null);
+  if (!Array.isArray(raw)) return Result.fail('at ["data"]["kills"]');
+  const byRound = aggregate
+    ? new Map(rounds.map(({ id }) => [id, { firstPuuid: "", firstTime: Infinity, counts: new Map<string, number>() }]))
+    : null;
+  for (let i = 0; i < raw.length; i++) {
+    const ev = raw[i];
+    if (!isObj(ev)) return Result.fail(`at ["data"]["kills"][${i}]`);
+    const killer = ev["killer"];
+    if (!isObj(killer)) return Result.fail(`at ["data"]["kills"][${i}]["killer"]`);
+    const kPuuid = killer["puuid"];
+    if (typeof kPuuid !== "string") return Result.fail(`at ["data"]["kills"][${i}]["killer"]["puuid"]`);
+    const kTeam = killer["team"];
+    if (typeof kTeam !== "string") return Result.fail(`at ["data"]["kills"][${i}]["killer"]["team"]`);
+    const victim = ev["victim"];
+    if (!isObj(victim)) return Result.fail(`at ["data"]["kills"][${i}]["victim"]`);
+    const vPuuid = victim["puuid"];
+    if (typeof vPuuid !== "string") return Result.fail(`at ["data"]["kills"][${i}]["victim"]["puuid"]`);
+    const vTeam = victim["team"];
+    if (typeof vTeam !== "string") return Result.fail(`at ["data"]["kills"][${i}]["victim"]["team"]`);
+    const roundId = ev["round"];
+    if (!isNum(roundId)) return Result.fail(`at ["data"]["kills"][${i}]["round"]`);
+    const timeMs = ev["time_in_round_in_ms"];
+    if (!isNum(timeMs)) return Result.fail(`at ["data"]["kills"][${i}]["time_in_round_in_ms"]`);
+    if (byRound) {
+      const round = byRound.get(roundId);
+      if (!round || !kPuuid || !vPuuid || kPuuid === vPuuid || kTeam === vTeam) continue;
+      if (timeMs < round.firstTime) {
+        round.firstTime = timeMs;
+        round.firstPuuid = kPuuid;
+      }
+      round.counts.set(kPuuid, (round.counts.get(kPuuid) ?? 0) + 1);
+    }
+  }
+  if (!byRound) return Result.succeed(null);
+  const totals = new Map<string, { firstBloods: number; multiKills: number }>();
+  for (const { firstPuuid, counts } of byRound.values()) {
     for (const [id, count] of counts) {
       const total = totals.get(id) ?? { firstBloods: 0, multiKills: 0 };
-      if (first?.killer.puuid === id) total.firstBloods++;
+      if (firstPuuid === id) total.firstBloods++;
       if (count >= 2) total.multiKills++;
       totals.set(id, total);
     }
   }
-  return totals;
+  return Result.succeed(totals);
 };
 
-const MatchBody = Schema.Struct({ data: Schema.Struct({ ...Match.fields, kills: maybe(Schema.Array(Kill)) }) });
+const MatchBody = Schema.Struct({ data: Schema.Struct({ ...Match.fields, kills: Schema.optional(Schema.Unknown) }) });
+const QueuesOuter = Schema.Struct({ data: Schema.Array(Schema.Unknown) });
+
+const validateQueues = (raw: ReadonlyArray<unknown>): Result.Result<typeof QueuesBody.Type.data, string> => {
+  const out: Array<(typeof QueuesBody.Type.data)[number]> = [];
+  for (let i = 0; i < raw.length; i++) {
+    const q = raw[i];
+    if (!isObj(q)) return Result.fail(`at ["data"][${i}]`);
+    const mode = q["mode"];
+    if (typeof mode !== "string") return Result.fail(`at ["data"][${i}]["mode"]`);
+    const mode_id = q["mode_id"];
+    if (typeof mode_id !== "string") return Result.fail(`at ["data"][${i}]["mode_id"]`);
+    const enabled = q["enabled"];
+    if (typeof enabled !== "boolean") return Result.fail(`at ["data"][${i}]["enabled"]`);
+    const ranked = q["ranked"];
+    if (typeof ranked !== "boolean") return Result.fail(`at ["data"][${i}]["ranked"]`);
+    const ps = q["party_size"];
+    if (!isObj(ps)) return Result.fail(`at ["data"][${i}]["party_size"]`);
+    const min = ps["min"];
+    if (!isNum(min)) return Result.fail(`at ["data"][${i}]["party_size"]["min"]`);
+    const max = ps["max"];
+    if (!isNum(max)) return Result.fail(`at ["data"][${i}]["party_size"]["max"]`);
+    const rawInvalid = ps["invalid"];
+    if (!Array.isArray(rawInvalid)) return Result.fail(`at ["data"][${i}]["party_size"]["invalid"]`);
+    const invalid: number[] = [];
+    for (let j = 0; j < rawInvalid.length; j++) {
+      const n = rawInvalid[j];
+      if (!isNum(n)) return Result.fail(`at ["data"][${i}]["party_size"]["invalid"][${j}]`);
+      invalid.push(n);
+    }
+    const rawMaps = q["maps"];
+    if (!Array.isArray(rawMaps)) return Result.fail(`at ["data"][${i}]["maps"]`);
+    const maps: Array<{ enabled: boolean; map: { name?: string | null } }> = [];
+    for (let j = 0; j < rawMaps.length; j++) {
+      const m = rawMaps[j];
+      if (!isObj(m)) return Result.fail(`at ["data"][${i}]["maps"][${j}]`);
+      const mEnabled = m["enabled"];
+      if (typeof mEnabled !== "boolean") return Result.fail(`at ["data"][${i}]["maps"][${j}]["enabled"]`);
+      const mapObj = m["map"];
+      if (!isObj(mapObj)) return Result.fail(`at ["data"][${i}]["maps"][${j}]["map"]`);
+      const mName = mapObj["name"];
+      if (mName !== undefined && mName !== null && typeof mName !== "string")
+        return Result.fail(`at ["data"][${i}]["maps"][${j}]["map"]["name"]`);
+      maps.push({ enabled: mEnabled, map: mName === undefined ? {} : { name: mName } });
+    }
+    out.push({ mode, mode_id, enabled, ranked, party_size: { min, max, invalid }, maps });
+  }
+  return Result.succeed(out);
+};
 
 const LeaderboardBody = Schema.Struct({
   data: Schema.Struct({
@@ -261,22 +360,26 @@ const info = (match: typeof Match.Type): MatchInfo => ({
   })),
 });
 
-const detail = ({ data }: typeof MatchBody.Type): MatchDetail => {
-  const totals =
-    data.teams.length === 2 && data.kills && data.rounds.length ? roundStats(data.kills, data.rounds) : null;
-  return {
+const detail = ({ data }: typeof MatchBody.Type): Result.Result<MatchDetail, string> => {
+  const roundsRes = validateRounds(data.rounds);
+  if (Result.isFailure(roundsRes)) return Result.fail(roundsRes.failure);
+  const rounds = roundsRes.success;
+  const killsRes = validateAndAggregateKills(data.kills, rounds, data.teams.length === 2 && rounds.length > 0);
+  if (Result.isFailure(killsRes)) return Result.fail(killsRes.failure);
+  const totals = killsRes.success;
+  return Result.succeed({
     ...info(data),
     players: data.players.map((p) => ({
       ...matchPlayer(p),
       rounds: totals && (totals.get(p.puuid ?? "") ?? { firstBloods: 0, multiKills: 0 }),
     })),
-    rounds: data.rounds.map((r) => ({
+    rounds: rounds.map((r) => ({
       number: r.id + 1,
       winningTeam: r.winning_team,
-      role: r.winning_team_role ?? null,
-      result: r.result ?? "",
+      role: r.winning_team_role,
+      result: r.result,
     })),
-  };
+  });
 };
 
 const summaries = ({ data }: typeof MatchListBody.Type): Array<MatchSummary> =>
@@ -318,13 +421,13 @@ const decodeStatus = using(StatusBody, ({ data }) => ({
   incidents: notices(data.incidents),
   maintenances: notices(data.maintenances),
 }));
-const decodeQueues = using(QueuesBody, (b) => b.data);
+const decodeQueuesOuter = using(QueuesOuter, (b) => b.data);
 const decodeAccount = using(AccountBody, account);
 const decodeMmr = using(MmrBody, rank);
 const decodeStoredHistory = using(StoredHistoryBody, ({ data }) => history({ data: { history: data } }));
 const decodeHistory = using(HistoryBody, history);
 const decodeMatches = using(MatchListBody, summaries);
-const decodeMatch = using(MatchBody, detail);
+const decodeMatchOuter = using(MatchBody, (b) => b);
 const decodeLeaderboardBody = using(LeaderboardBody, ({ data, results }) => ({
   total: Math.min(results.total, BOARD_SIZE),
   updatedAt: data.updated_at,
@@ -358,7 +461,7 @@ export const decodeResource = (resource: Resource, body: unknown): Result.Result
     case "status":
       return decodeStatus(body);
     case "queues":
-      return decodeQueues(body);
+      return Result.flatMap(decodeQueuesOuter(body), validateQueues);
     case "account":
     case "accountByPuuid":
       return Result.flatMap(decodeAccount(body), (value) =>
@@ -375,7 +478,7 @@ export const decodeResource = (resource: Resource, body: unknown): Result.Result
     case "matches":
       return decodeMatches(body);
     case "match":
-      return decodeMatch(body);
+      return Result.flatMap(decodeMatchOuter(body), detail);
     case "leaderboard":
       return Result.map(decodeLeaderboardBody(body), (board): LeaderboardPage => ({
         ...board,

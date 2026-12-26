@@ -676,4 +676,34 @@ describe("search form", () => {
         assert.strictEqual(missing404.headers.get("cache-control"), "no-store");
       }),
   );
+
+  it.effect("pre-renders static assets matching Worker output and handles /premier/search", () =>
+    Effect.gen(function* () {
+      const { mkdtempSync, readFileSync, rmSync } = yield* Effect.promise(() => import("node:fs"));
+      const { tmpdir } = yield* Effect.promise(() => import("node:os"));
+      const { join } = yield* Effect.promise(() => import("node:path"));
+      const { buildAssets } = yield* Effect.promise(() => import("../scripts/build-assets.ts"));
+      const dir = mkdtempSync(join(tmpdir(), "vs-assets-"));
+      try {
+        const rev = "a".repeat(40);
+        buildAssets(dir, rev);
+        assert.strictEqual(readFileSync(join(dir, "index.html"), "utf8"), (yield* get("/")).body);
+        assert.strictEqual(
+          readFileSync(join(dir, "about.html"), "utf8"),
+          (yield* get("/about", sample, "GET", undefined, rev)).body,
+        );
+        assert.strictEqual(readFileSync(join(dir, "premier.html"), "utf8"), (yield* get("/premier")).body);
+        assert.strictEqual(readFileSync(join(dir, "robots.txt"), "utf8"), (yield* get("/robots.txt")).body);
+        const headers = readFileSync(join(dir, "_headers"), "utf8");
+        assert.include(headers, (yield* get("/")).headers.get("content-security-policy")!);
+        assert.include(headers, "Cache-Control: public, max-age=86400");
+        const submit = yield* get("/premier/search?region=eu&name=Team+Name&tag=%23ABC");
+        assert.strictEqual(submit.status, 303);
+        assert.strictEqual(submit.headers.get("location"), "/premier/eu/Team%20Name/ABC");
+        assert.strictEqual((yield* get("/premier/search?region=eu&name=..&tag=ABC")).status, 400);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }),
+  );
 });
