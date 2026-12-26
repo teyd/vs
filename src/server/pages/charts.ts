@@ -42,25 +42,26 @@ export const geometry = (kind: Kind, samples: readonly Sample[]) => {
 
 export const band = (value: number) => (value < 45 ? "ring" : value < 50 ? "small" : value < 55 ? "solid" : "square");
 
-// A dashed stroke draws a whole column with one node. Shared stroke styles are hoisted onto one <g> per series.
-const dotLine = (h: H, x: string, start: number, end: number, step: number, size: number, square = false) => {
+// A dashed stroke draws every column of a series in one <path> VNode instead of dozens of <line> VNodes.
+const dotSegment = (x: number, start: number, end: number, step: number, size: number, square = false): string => {
   const dash = square ? size : 0;
   const from = start - dash / 2;
   const last = start + Math.floor((end - start + 0.001) / step) * step;
-  return h.line.attrs({ x1: x, x2: x, y1: String(from), y2: String(last + dash / 2 + 0.01) });
+  return `M${x.toFixed(2)} ${from.toFixed(2)}V${(last + dash / 2 + 0.01).toFixed(2)}`;
 };
 
-const dotGroup = (h: H, lines: Child[], step: number, size: number, color: string, square = false): Child => {
-  if (!lines.length) return false;
+const dotPath = (h: H, d: string, step: number, size: number, color: string, square = false): Child => {
+  if (!d) return false;
   const dash = square ? size : 0;
-  return h.g
-    .attrs({
-      stroke: color,
-      "stroke-width": String(size),
-      "stroke-linecap": square ? "butt" : "round",
-      "stroke-dasharray": `${dash} ${step - dash}`,
-    })
-    .children(lines);
+  return h.path.attrs({
+    d,
+    fill: "none",
+    stroke: color,
+    "stroke-width": String(size),
+    "stroke-linecap": square ? "butt" : "round",
+    "stroke-dasharray": `${dash} ${step - dash}`,
+    "vector-effect": "non-scaling-stroke",
+  });
 };
 
 interface Chart {
@@ -80,13 +81,14 @@ const chart = (h: H, { kind, title, caption, samples, labels, text, legend }: Ch
   if (!plot) return false;
   const { top, bottom, ticks, points, spacing } = plot;
   const gaps = points.some((p) => p.value === null);
-  const bgLines: Child[] = [];
+  let bg = "";
+  let dA = "";
+  let dB = "";
+  let dC = "";
+  let dD = "";
+  let dE = "";
+  const circles: Child[] = [];
   const gapTexts: Child[] = [];
-  const seriesA: Child[] = [];
-  const seriesB: Child[] = [];
-  const seriesC: Child[] = [];
-  const seriesD: Child[] = [];
-  const seriesE: Child[] = [];
   const mid = (top + bottom) / 2;
   const gapY = String(mid + 4);
   const gapText = h.svgText.attrs({ y: gapY, "text-anchor": "middle" });
@@ -97,65 +99,63 @@ const chart = (h: H, { kind, title, caption, samples, labels, text, legend }: Ch
   for (let i = 0; i < points.length; i++) {
     const { x, y, value } = points[i]!;
     const cx = pct(x);
+    const vx = x * 10;
     if (value === null || y === null) {
       gapTexts.push(gapText.attr("x", cx).children("?"));
       continue;
     }
     const gridEnd = kind === "lead" ? bottom : y - 5;
-    if (gridEnd >= top) bgLines.push(dotLine(h, cx, top, gridEnd, spacing, 2.4));
+    if (gridEnd >= top) bg += dotSegment(vx, top, gridEnd, spacing, 2.4);
     if (kind === "rating") {
-      if (bottom - y >= spacing) seriesA.push(dotLine(h, cx, y + spacing, bottom, spacing, 3));
-      seriesB.push(circle.attrs({ cx, cy: String(y) }));
+      if (bottom - y >= spacing) dA += dotSegment(vx, y + spacing, bottom, spacing, 3);
+      circles.push(circle.attrs({ cx, cy: String(y) }));
     } else if (kind === "rate") {
       switch (band(value)) {
         case "ring":
-          seriesA.push(dotLine(h, cx, y, bottom, 7, 5.3));
-          seriesB.push(dotLine(h, cx, y, bottom, 7, 2.7));
+          dA += dotSegment(vx, y, bottom, 7, 5.3);
+          dB += dotSegment(vx, y, bottom, 7, 2.7);
           break;
         case "small":
-          seriesC.push(dotLine(h, cx, y, bottom, 7, 3.4));
+          dC += dotSegment(vx, y, bottom, 7, 3.4);
           break;
         case "solid":
-          seriesD.push(dotLine(h, cx, y, bottom, 7, 5.8));
+          dD += dotSegment(vx, y, bottom, 7, 5.8);
           break;
         case "square":
-          seriesE.push(dotLine(h, cx, y, bottom, 7, 6, true));
+          dE += dotSegment(vx, y, bottom, 7, 6, true);
           break;
       }
     } else {
       const first = Math.min(y, mid + spacing),
         last = Math.max(y, mid - spacing);
-      if (value === 0) seriesA.push(dotLine(h, cx, y, y, 7, 6, true));
-      else if (value > 0) seriesB.push(dotLine(h, cx, first, last, spacing, 5.8));
+      if (value === 0) dA += dotSegment(vx, y, y, 7, 6, true);
+      else if (value > 0) dB += dotSegment(vx, first, last, spacing, 5.8);
       else {
-        seriesC.push(dotLine(h, cx, first, last, spacing, 6.7));
-        seriesD.push(dotLine(h, cx, first, last, spacing, 3.7));
+        dC += dotSegment(vx, first, last, spacing, 6.7);
+        dD += dotSegment(vx, first, last, spacing, 3.7);
       }
     }
   }
 
-  const series: Child[] =
+  const height = bottom + 26;
+  const paths: Child[] =
     kind === "rating"
-      ? [
-          dotGroup(h, bgLines, spacing, 2.4, "#333"),
-          dotGroup(h, seriesA, spacing, 3, "#86703d"),
-          seriesB.length > 0 && h.g.attr("fill", "#fc6").children(seriesB),
-        ]
+      ? [dotPath(h, bg, spacing, 2.4, "#333"), dotPath(h, dA, spacing, 3, "#86703d")]
       : kind === "rate"
         ? [
-            dotGroup(h, bgLines, spacing, 2.4, "#333"),
-            dotGroup(h, seriesA, 7, 5.3, "#f99"),
-            dotGroup(h, seriesB, 7, 2.7, "Canvas"),
-            dotGroup(h, seriesC, 7, 3.4, "#fc6"),
-            dotGroup(h, seriesD, 7, 5.8, "currentColor"),
-            dotGroup(h, seriesE, 7, 6, "#8d8", true),
+            dotPath(h, bg, spacing, 2.4, "#333"),
+            dotPath(h, dA, 7, 5.3, "#f99"),
+            dotPath(h, dB, 7, 2.7, "Canvas"),
+            dotPath(h, dC, 7, 3.4, "#fc6"),
+            dotPath(h, dD, 7, 5.8, "currentColor"),
+            dotPath(h, dE, 7, 6, "#8d8", true),
           ]
         : [
-            dotGroup(h, bgLines, spacing, 2.4, "#333"),
-            dotGroup(h, seriesA, 7, 6, "currentColor", true),
-            dotGroup(h, seriesB, spacing, 5.8, "#f99"),
-            dotGroup(h, seriesC, spacing, 6.7, "LinkText"),
-            dotGroup(h, seriesD, spacing, 3.7, "Canvas"),
+            dotPath(h, bg, spacing, 2.4, "#333"),
+            dotPath(h, dA, 7, 6, "currentColor", true),
+            dotPath(h, dB, spacing, 5.8, "#f99"),
+            dotPath(h, dC, spacing, 6.7, "LinkText"),
+            dotPath(h, dD, spacing, 3.7, "Canvas"),
           ];
 
   return h.figure.children([
@@ -166,7 +166,7 @@ const chart = (h: H, { kind, title, caption, samples, labels, text, legend }: Ch
         "aria-label": title,
         "aria-description": text,
         width: kind === "lead" ? String(leadWidth(samples.length)) : "100%",
-        height: String(bottom + 26),
+        height: String(height),
         fill: "currentColor",
       })
       .children([
@@ -181,7 +181,15 @@ const chart = (h: H, { kind, title, caption, samples, labels, text, legend }: Ch
                 : `${value}${kind === "rate" ? "%" : ""}`,
             ),
         ),
-        ...series,
+        h.svg
+          .attrs({
+            viewBox: `0 0 1000 ${height}`,
+            preserveAspectRatio: "none",
+            width: "100%",
+            height: String(height),
+          })
+          .children(paths),
+        circles.length > 0 && h.g.attr("fill", "#fc6").children(circles),
         ...gapTexts,
         ...labels.map(([x, label]) =>
           h.svgText

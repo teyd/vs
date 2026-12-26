@@ -75,35 +75,17 @@ footer{margin-top:3rem;border-top:1px solid #444}
 @view-transition{navigation:auto}
 @media (prefers-reduced-motion:reduce){@view-transition{navigation:none}}`;
 
-const nav = (h: H) =>
-  h.header.children([
-    h.a.class("skip").attr("href", "#main").children("Skip to content"),
-    h.nav
-      .attr("aria-label", "Site")
-      .children(
-        h.ul.children([
-          h.li.children(h.a.attr("href", "/").children("Player search")),
-          h.li.children(h.a.attr("href", "/leaderboard/eu").children("Leaderboard")),
-          h.li.children(h.a.attr("href", "/premier").children("Premier")),
-        ]),
-      ),
-  ]);
+const NAV_HTML =
+  '<header><a class="skip" href="#main">Skip to content</a><nav aria-label="Site"><ul>' +
+  '<li><a href="/">Player search</a></li>' +
+  '<li><a href="/leaderboard/eu">Leaderboard</a></li>' +
+  '<li><a href="/premier">Premier</a></li>' +
+  "</ul></nav></header>";
 
-const footer = (h: H) =>
-  h.footer.children([
-    h.p
-      .class("links")
-      .children([
-        h.a.attr("href", "/status/eu").children("Status"),
-        h.a.attr("href", "/about").children("About & privacy"),
-      ]),
-    h.p.children("This site isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games."),
-    h.p.children([
-      "Data from the unofficial ",
-      h.a.attr("href", "https://docs.henrikdev.xyz/").attr("rel", "noreferrer").children("HenrikDev API"),
-      ".",
-    ]),
-  ]);
+const FOOTER_HTML =
+  '<footer><p class="links"><a href="/status/eu">Status</a><a href="/about">About &amp; privacy</a></p>' +
+  "<p>This site isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games.</p>" +
+  '<p>Data from the unofficial <a href="https://docs.henrikdev.xyz/" rel="noreferrer">HenrikDev API</a>.</p></footer>';
 
 const Document = Html.component({
   name: "Page",
@@ -118,8 +100,7 @@ const Document = Html.component({
     Head.title(($.model as Page).title),
     HtmlHead.meta({ name: "description", content: ($.model as Page).description }),
   ],
-  view: (h, model) =>
-    h.div.children([nav(h as H), h.main.attr("id", "main").children((model as Page).body(h as H)), footer(h as H)]),
+  view: (h, model) => h.main.attr("id", "main").children((model as Page).body(h as H)),
 });
 
 export const renderDocument = (page: Page) =>
@@ -128,7 +109,7 @@ export const renderDocument = (page: Page) =>
   ).pipe(
     Effect.map(
       ({ head, html, htmlAttributes }) =>
-        `<!doctype html><html ${htmlAttributes}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#121212"><link rel="icon" href="data:,">${head}<style>${STYLE}</style></head><body>${html}</body></html>`,
+        `<!doctype html><html ${htmlAttributes}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#121212"><link rel="icon" href="data:,">${head}<style>${STYLE}</style></head><body><div>${NAV_HTML}${html}${FOOTER_HTML}</div></body></html>`,
     ),
   );
 
@@ -165,15 +146,18 @@ Effect.runSync(
         ),
       h.figure.children([
         h.figcaption(""),
-        h.svg
-          .attrs({ role: "img", width: "100%", height: "10" })
-          .children([
-            h.g
-              .attrs({ stroke: "#333", "stroke-width": "2" })
-              .children(h.line.attrs({ x1: "0", x2: "0", y1: "0", y2: "1" })),
-            h.circle.attrs({ cx: "0", cy: "0", r: "1" }),
-            h.svgText.attrs({ x: "0", y: "0" }).children(""),
-          ]),
+        h.svg.attrs({ role: "img", width: "100%", height: "10" }).children([
+          h.svg.attrs({ viewBox: "0 0 1000 10", preserveAspectRatio: "none", width: "100%", height: "10" }).children(
+            h.path.attrs({
+              d: "M0 0V1",
+              stroke: "#333",
+              "stroke-width": "2",
+              "vector-effect": "non-scaling-stroke",
+            }),
+          ),
+          h.circle.attrs({ cx: "0", cy: "0", r: "1" }),
+          h.svgText.attrs({ x: "0", y: "0" }).children(""),
+        ]),
         h.details.children([h.summary(""), h.p("")]),
       ]),
     ],

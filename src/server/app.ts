@@ -1,18 +1,9 @@
 /** Maps a request to a page and its response: status, cache and security headers. */
 import { Effect } from "effect";
-import { type CachedHtml, NotFound, type Query, type Read, REGIONS } from "../shared/api.ts";
+import { type CachedHtml, type LeaderboardPage, NotFound, type Query, type Read, REGIONS } from "../shared/api.ts";
 import { errorBody, isStatsError } from "./backend.ts";
-import { aboutPage } from "./pages/about.ts";
 import { leaderboardPath, platformOf } from "./pages/format.ts";
-import { homePage, search } from "./pages/home.ts";
 import { NO_STORE, type Page, renderDocument } from "./pages/layout.ts";
-import { consoleLeaderboardPage, leaderboardPage } from "./pages/leaderboard.ts";
-import { matchPage } from "./pages/match.ts";
-import { playerPage } from "./pages/player.ts";
-import { premierForm, premierPage, premierSearch } from "./pages/premier.ts";
-import { profilePage } from "./pages/profile.ts";
-import { servicePage } from "./pages/service.ts";
-import { crashedPage, errorPage, methodNotAllowedPage, notFoundPage } from "./pages/status.ts";
 import { BOARD_SIZE, LEADERBOARD_PAGE_SIZE } from "./resource.ts";
 import type { StatsApi } from "./stats-api.ts";
 
@@ -79,12 +70,12 @@ const fetchOrCached = async <A>(
   query: Query,
   htmlKey: string,
   fallback: () => Promise<Read<A>>,
-  build: (read: Read<A>) => Page,
+  build: (read: Read<A>) => Promise<Page>,
 ): Promise<Resolved> => {
   if (api.queryOrHtml) {
     const res = await api.queryOrHtml<A>(query, htmlKey);
     if ("cached" in res) return { cached: res.cached };
-    const page = build(res.read);
+    const page = await build(res.read);
     return {
       page,
       htmlKey,
@@ -101,24 +92,24 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
   const platform = url.searchParams.get("platform") ?? "pc";
   const rev = revision ? revision.slice(0, 12) : "";
 
-  if (url.pathname === "/") return homePage();
-  if (url.pathname === "/about") return aboutPage(revision);
-  if (url.pathname === "/search") return search(url.searchParams, api);
+  if (url.pathname === "/") return (await import("./pages/home.ts")).homePage();
+  if (url.pathname === "/about") return (await import("./pages/about.ts")).aboutPage(revision);
+  if (url.pathname === "/search") return (await import("./pages/home.ts")).search(url.searchParams, api);
   if (url.pathname === "/leaderboard") return { location: leaderboardPath("eu") };
 
   const isRegion = (REGIONS as ReadonlyArray<string>).includes(region);
   if (kind === "leaderboard" && parts.length === 2 && platform === "console" && isRegion) {
-    return consoleLeaderboardPage(region);
+    return (await import("./pages/leaderboard.ts")).consoleLeaderboardPage(region);
   }
 
-  if (url.pathname === "/premier") return premierSearch(url.searchParams);
+  if (url.pathname === "/premier") return (await import("./pages/premier.ts")).premierSearch(url.searchParams);
   if (kind === "status" && parts.length === 2) {
     return fetchOrCached(
       api,
       { kind: "status", region },
       `html:${rev}:status/${region}`,
       () => api.status(region),
-      (read) => servicePage(region, read),
+      async (read) => (await import("./pages/service.ts")).servicePage(region, read),
     );
   }
   if (kind === "premier" && parts.length === 4) {
@@ -129,10 +120,10 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
         { kind: "premier", region, name: first, tag },
         `html:${rev}:premier/${region}/${encodeURIComponent(first.toLowerCase())}/${encodeURIComponent(tag.toLowerCase())}`,
         () => api.premier({ region, name: first, tag }),
-        (read) => premierPage(region, read),
+        async (read) => (await import("./pages/premier.ts")).premierPage(region, read),
       );
     } catch (error) {
-      if (error instanceof NotFound) return premierForm(first, tag, region, 404);
+      if (error instanceof NotFound) return (await import("./pages/premier.ts")).premierForm(first, tag, region, 404);
       throw error;
     }
   }
@@ -144,7 +135,7 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
       query,
       `html:${rev}:profile/${first}/${region.toLowerCase()}/${hasPlatform ? platform : "default"}`,
       () => api.profile(query),
-      (read) => profilePage(read),
+      async (read) => (await import("./pages/profile.ts")).profilePage(read),
     );
   }
   if (kind === "players" && parts.length === 2) {
@@ -156,7 +147,7 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
       query,
       `html:${rev}:player/${parts[1]!.toLowerCase()}/${hasPlatform ? platform : "default"}/${mode}`,
       () => api.player(query),
-      (read) => playerPage(read),
+      async (read) => (await import("./pages/player.ts")).playerPage(read),
     );
   }
   if (kind === "matches" && parts.length === 3) {
@@ -165,14 +156,17 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
       { kind: "match", region, matchId: first },
       `html:${rev}:match/${region}/${first.toLowerCase()}`,
       () => api.match({ region, matchId: first }),
-      (read) => matchPage(region, read),
+      async (read) => (await import("./pages/match.ts")).matchPage(region, read),
     );
   }
   if (kind === "leaderboard" && parts.length === 2) {
     const raw = url.searchParams.get("position");
     const position = raw ? Number(raw) : undefined;
     if (raw && (!/^[1-9]\d{0,4}$/.test(raw) || Number(raw) > BOARD_SIZE)) {
-      return errorPage({ _tag: "InvalidRequest", message: "choose a position from 1 to 15,000" });
+      return (await import("./pages/status.ts")).errorPage({
+        _tag: "InvalidRequest",
+        message: "choose a position from 1 to 15,000",
+      });
     }
     const act = url.searchParams.get("act") || undefined;
     const page =
@@ -183,7 +177,7 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
     const baseKey = `html:${rev}:board/${region}/${platform}/${act ?? "current"}/${page}/`;
     if (position !== undefined && api.queryOrHtml) {
       // Reuse the cached plain leaderboard page HTML for position jumps instead of re-rendering 900+ VNodes.
-      const res = await api.queryOrHtml<import("../shared/api.ts").LeaderboardPage>(query, baseKey);
+      const res = await api.queryOrHtml<LeaderboardPage>(query, baseKey);
       if ("cached" in res) {
         const patched = patchPositionHtml(res.cached.html, position);
         if (patched !== null) {
@@ -191,8 +185,10 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
           return { cached: { ...res.cached, html: patched, etag } };
         }
         // Position not on this page (400): fall through to full render from data.
+        const { leaderboardPage } = await import("./pages/leaderboard.ts");
         return leaderboardPage(region, platformOf(platform), await api.leaderboard(query), act, position);
       }
+      const { leaderboardPage } = await import("./pages/leaderboard.ts");
       return leaderboardPage(region, platformOf(platform), res.read, act, position);
     }
     return fetchOrCached(
@@ -200,10 +196,11 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
       query,
       `${baseKey}${position ?? ""}`,
       () => api.leaderboard(query),
-      (read) => leaderboardPage(region, platformOf(platform), read, act, position),
+      async (read) =>
+        (await import("./pages/leaderboard.ts")).leaderboardPage(region, platformOf(platform), read, act, position),
     );
   }
-  return notFoundPage();
+  return (await import("./pages/status.ts")).notFoundPage();
 };
 
 interface Reply {
@@ -283,7 +280,7 @@ export const handle = async (
     ? { "x-robots-tag": "noindex" }
     : {};
   if (method !== "GET" && method !== "HEAD") {
-    return send(render(methodNotAllowedPage(), extra), undefined);
+    return send(render((await import("./pages/status.ts")).methodNotAllowedPage(), extra), undefined);
   }
   if (url.pathname === "/robots.txt") {
     robotsTag ??= entityTag(ROBOTS);
@@ -302,11 +299,12 @@ export const handle = async (
   try {
     found = await resolve(url, api, revision);
   } catch (error) {
+    const statusPages = await import("./pages/status.ts");
     if (isStatsError(error)) {
-      found = errorPage(errorBody(error));
+      found = statusPages.errorPage(errorBody(error));
     } else {
       console.error(error);
-      found = crashedPage();
+      found = statusPages.crashedPage();
     }
   }
   if ("location" in found) {
