@@ -65,22 +65,28 @@ const platformOf = (value = "pc"): Platform => {
   throw new InvalidRequest({ message: "unknown platform" });
 };
 
-const minFresh = (metas: ReadonlyArray<{ readonly freshUntil?: number }>): number | undefined => {
+const minOptional = (
+  metas: ReadonlyArray<{ readonly freshUntil?: number; readonly staleUntil?: number }>,
+  field: "freshUntil" | "staleUntil",
+): number | undefined => {
   let min: number | undefined;
   for (const m of metas) {
-    if (m.freshUntil === undefined) return undefined;
-    if (min === undefined || m.freshUntil < min) min = m.freshUntil;
+    const v = m[field];
+    if (v === undefined) return undefined;
+    if (min === undefined || v < min) min = v;
   }
   return min;
 };
 
 const combined = (a: Read<unknown>, b: Read<unknown>) => {
-  const freshUntil = minFresh([a.meta, b.meta]);
+  const freshUntil = minOptional([a.meta, b.meta], "freshUntil");
+  const staleUntil = minOptional([a.meta, b.meta], "staleUntil");
   return {
     source: a.meta.source,
     stale: a.meta.stale || b.meta.stale,
     fetchedAt: Math.min(a.meta.fetchedAt, b.meta.fetchedAt),
     ...(freshUntil !== undefined ? { freshUntil } : {}),
+    ...(staleUntil !== undefined ? { staleUntil } : {}),
   };
 };
 
@@ -167,7 +173,8 @@ export const createBackend = (
       matches: section("matches", matches),
       unavailable,
     };
-    const freshUntil = minFresh(metas);
+    const freshUntil = minOptional(metas, "freshUntil");
+    const staleUntil = minOptional(metas, "staleUntil");
     return {
       data,
       meta: {
@@ -175,6 +182,7 @@ export const createBackend = (
         fetchedAt: Math.min(...metas.map((m) => m.fetchedAt)),
         stale: metas.some((m) => m.stale),
         ...(freshUntil !== undefined ? { freshUntil } : {}),
+        ...(staleUntil !== undefined ? { staleUntil } : {}),
       },
     };
   };
@@ -319,6 +327,15 @@ export const createBackend = (
 
   return {
     checkVisitor: (visitor: string): number => visitors.hit(visitor, now()),
+    /** Internal background query used by DO alarms: skips per-visitor rate limit, keeps shared upstream budget. */
+    queryInternal: async (query: Query): Promise<Outcome> => {
+      try {
+        return { ok: true, value: await answer(query) };
+      } catch (error) {
+        if (isStatsError(error)) return { ok: false, error: errorBody(error) };
+        throw error;
+      }
+    },
     /** Never throws: errors cross the RPC boundary as data. `visitor` is only held in memory. */
     query: async (query: Query, visitor: string): Promise<Outcome> => {
       try {

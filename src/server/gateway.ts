@@ -1,8 +1,6 @@
 /** Owns the upstream budget: cache, stale-serve, backoff and merging of identical in-flight requests. */
-import { Result } from "effect";
 import { type Account, type Meta, NotFound, UpstreamBusy, type Read, UpstreamError } from "../shared/api.ts";
 import { initial, observe, readHeaders, take } from "./budget.ts";
-import { decodeResource } from "./decode.ts";
 import { cacheKey, finishedBoard, lifetime, NOT_FOUND_TTL, type Resource } from "./resource.ts";
 import type { Answer, DataSource } from "./source.ts";
 import type { Entry, Store } from "./store.ts";
@@ -17,7 +15,13 @@ const MAX_HOT = 64;
 
 type HotEntry =
   | { readonly notFound: true; readonly freshUntil: number }
-  | { readonly notFound: false; readonly data: unknown; readonly fetchedAt: number; readonly freshUntil: number };
+  | {
+      readonly notFound: false;
+      readonly data: unknown;
+      readonly fetchedAt: number;
+      readonly freshUntil: number;
+      readonly staleUntil: number;
+    };
 
 const lruGet = <V>(map: Map<string, V>, key: string): V | undefined => {
   const value = map.get(key);
@@ -49,13 +53,30 @@ export const createGateway = (options: {
   // Bounded in-memory LRU for fresh decoded entries (<2 MB total).
   const hot = new Map<string, HotEntry>();
 
-  const readResult = (data: unknown, fetchedAt: number, stale: boolean, freshUntil?: number): Read<unknown> => ({
+  const readResult = (
+    data: unknown,
+    fetchedAt: number,
+    stale: boolean,
+    freshUntil?: number,
+    staleUntil?: number,
+  ): Read<unknown> => ({
     data,
-    meta: { source: source.kind, fetchedAt, stale, ...(freshUntil !== undefined ? { freshUntil } : {}) } satisfies Meta,
+    meta: {
+      source: source.kind,
+      fetchedAt,
+      stale,
+      ...(freshUntil !== undefined ? { freshUntil } : {}),
+      ...(staleUntil !== undefined ? { staleUntil } : {}),
+    } satisfies Meta,
   });
 
-  const served = (body: string, fetchedAt: number, stale: boolean, freshUntil?: number): Read<unknown> =>
-    readResult(JSON.parse(body) as unknown, fetchedAt, stale, freshUntil);
+  const served = (
+    body: string,
+    fetchedAt: number,
+    stale: boolean,
+    freshUntil?: number,
+    staleUntil?: number,
+  ): Read<unknown> => readResult(JSON.parse(body) as unknown, fetchedAt, stale, freshUntil, staleUntil);
 
   const fetchFresh = async (resource: Resource, key: string, cached: Entry | undefined): Promise<Read<unknown>> => {
     const started = now();
@@ -100,8 +121,10 @@ export const createGateway = (options: {
       return fallback(new UpstreamError({ message: `upstream status ${answer.status}` }));
     }
 
+    // Lazy-import Effect Schema decoders only on an actual upstream 200 so cold DO cache/HTML hits never load Schema.
+    const { decodeResource } = await import("./decode.ts");
     const decoded = decodeResource(resource, answer.body);
-    if (Result.isFailure(decoded)) {
+    if (decoded._tag === "Failure") {
       // Field paths only, never the values found there.
       console.warn(`unexpected upstream response: ${resource.kind} ${decoded.failure}`);
       return fallback(new UpstreamError({ message: "unexpected upstream response" }));
@@ -127,17 +150,34 @@ export const createGateway = (options: {
         arrived,
       );
       if (saved) {
-        const hotEntry = { notFound: false as const, data: value, fetchedAt: arrived, freshUntil: entry.freshUntil };
+        const hotEntry = {
+          notFound: false as const,
+          data: value,
+          fetchedAt: arrived,
+          freshUntil: entry.freshUntil,
+          staleUntil: entry.staleUntil,
+        };
         lruSet(hot, key, hotEntry, MAX_HOT);
         lruSet(hot, aliasKey, hotEntry, MAX_HOT);
       }
     } else {
       const saved = store.put(key, entry, arrived);
       if (saved) {
-        lruSet(hot, key, { notFound: false, data: value, fetchedAt: arrived, freshUntil: entry.freshUntil }, MAX_HOT);
+        lruSet(
+          hot,
+          key,
+          {
+            notFound: false,
+            data: value,
+            fetchedAt: arrived,
+            freshUntil: entry.freshUntil,
+            staleUntil: entry.staleUntil,
+          },
+          MAX_HOT,
+        );
       }
     }
-    return readResult(value, arrived, false, entry.freshUntil);
+    return readResult(value, arrived, false, entry.freshUntil, entry.staleUntil);
   };
 
   return {
@@ -148,7 +188,7 @@ export const createGateway = (options: {
       if (memo !== undefined) {
         if (t < memo.freshUntil) {
           if (memo.notFound) throw new NotFound();
-          return readResult(memo.data, memo.fetchedAt, false, memo.freshUntil);
+          return readResult(memo.data, memo.fetchedAt, false, memo.freshUntil, memo.staleUntil);
         }
         hot.delete(key);
       }
@@ -162,10 +202,16 @@ export const createGateway = (options: {
         lruSet(
           hot,
           key,
-          { notFound: false, data, fetchedAt: cached.fetchedAt, freshUntil: cached.freshUntil },
+          {
+            notFound: false,
+            data,
+            fetchedAt: cached.fetchedAt,
+            freshUntil: cached.freshUntil,
+            staleUntil: cached.staleUntil,
+          },
           MAX_HOT,
         );
-        return readResult(data, cached.fetchedAt, false, cached.freshUntil);
+        return readResult(data, cached.fetchedAt, false, cached.freshUntil, cached.staleUntil);
       }
       const running = inflight.get(key);
       if (running !== undefined) return running;

@@ -1,15 +1,13 @@
 /** Maps a request to a page and its response: status, cache and security headers. */
-import { Effect } from "effect";
-import { type CachedHtml, type LeaderboardPage, NotFound, type Query, type Read, REGIONS } from "../shared/api.ts";
+import { type CachedHtml, NotFound, type Query, type Read, REGIONS, type RouteDescriptor } from "../shared/api.ts";
 import { errorBody, isStatsError } from "./backend.ts";
 import { leaderboardPath, platformOf } from "./pages/format.ts";
-import { NO_STORE, type Page, renderDocument } from "./pages/layout.ts";
+import type { Page } from "./pages/layout.ts";
+import { LOADING_HTML, NO_STORE, STYLE_HASH } from "./pages/shell.ts";
 import { BOARD_SIZE, LEADERBOARD_PAGE_SIZE } from "./resource.ts";
 import type { StatsApi } from "./stats-api.ts";
 
 const encoder = new TextEncoder();
-/** Precomputed SHA-256 of `STYLE` (verified by test/pages.test.ts) so cold isolates skip WebCrypto on headers. */
-const STYLE_HASH = "2q5ciNdJbKJSehy+nIwcgcF9lsF5p+VZ82gvkgKDSy4=";
 
 const ROBOTS = `User-agent: *
 Disallow: /players/
@@ -62,28 +60,40 @@ const decodeSegment = (segment: string): string => {
 type Resolved =
   | Page
   | { readonly location: string }
-  | { readonly cached: CachedHtml }
-  | { readonly page: Page; readonly htmlKey: string; readonly freshUntil?: number };
+  | { readonly loading: true }
+  | { readonly cached: CachedHtml; readonly cacheable: boolean };
 
-const fetchOrCached = async <A>(
+/** Patch a cached plain leaderboard page for a `?position=N` jump without re-rendering 900+ VNodes. */
+export const patchPositionHtml = (html: string, position: number): string | null => {
+  const rowNeedle = `<tr><td class="n">${position}</td>`;
+  const rowIdx = html.indexOf(rowNeedle);
+  if (rowIdx < 0) return null;
+  const inputNeedle = 'autocomplete="off" value>';
+  const inputIdx = html.indexOf(inputNeedle);
+  if (inputIdx < 0) return null;
+  return (
+    html.slice(0, inputIdx) +
+    `autocomplete="off" value="${position}">` +
+    html.slice(inputIdx + inputNeedle.length, rowIdx) +
+    `<tr id="position" aria-current="true"><td class="n">${position}</td>` +
+    html.slice(rowIdx + rowNeedle.length)
+  );
+};
+
+const swrOrDirect = async <A>(
   api: StatsApi,
-  query: Query,
   htmlKey: string,
+  route: RouteDescriptor,
+  query: Query,
   fallback: () => Promise<Read<A>>,
   build: (read: Read<A>) => Promise<Page>,
 ): Promise<Resolved> => {
-  if (api.queryOrHtml) {
-    const res = await api.queryOrHtml<A>(query, htmlKey);
-    if ("cached" in res) return { cached: res.cached };
-    const page = await build(res.read);
-    return {
-      page,
-      htmlKey,
-      ...(res.read.meta.freshUntil !== undefined ? { freshUntil: res.read.meta.freshUntil } : {}),
-    };
+  if (api.checkHtml) {
+    const res = await api.checkHtml(htmlKey, route, query);
+    if (res.state === "building") return { loading: true };
+    return { cached: res.cached, cacheable: res.state === "fresh" };
   }
-  const read = await fallback();
-  return build(read);
+  return build(await fallback());
 };
 
 const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Resolved> => {
@@ -104,10 +114,11 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
 
   if (url.pathname === "/premier") return (await import("./pages/premier.ts")).premierSearch(url.searchParams);
   if (kind === "status" && parts.length === 2) {
-    return fetchOrCached(
+    return swrOrDirect(
       api,
-      { kind: "status", region },
       `html:${rev}:status/${region}`,
+      { kind: "status", region },
+      { kind: "status", region },
       () => api.status(region),
       async (read) => (await import("./pages/service.ts")).servicePage(region, read),
     );
@@ -115,10 +126,11 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
   if (kind === "premier" && parts.length === 4) {
     const tag = parts[3]!;
     try {
-      return await fetchOrCached(
+      return await swrOrDirect(
         api,
-        { kind: "premier", region, name: first, tag },
         `html:${rev}:premier/${region}/${encodeURIComponent(first.toLowerCase())}/${encodeURIComponent(tag.toLowerCase())}`,
+        { kind: "premier", region, name: first, tag },
+        { kind: "premier", region, name: first, tag },
         () => api.premier({ region, name: first, tag }),
         async (read) => (await import("./pages/premier.ts")).premierPage(region, read),
       );
@@ -130,10 +142,11 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
   if (kind === "players" && parts.length === 3 && (first === "mastery" || first === "accolades")) {
     const hasPlatform = url.searchParams.has("platform");
     const query = { kind: first, puuid: region, ...(hasPlatform ? { platform } : {}) } as const;
-    return fetchOrCached(
+    return swrOrDirect(
       api,
-      query,
       `html:${rev}:profile/${first}/${region.toLowerCase()}/${hasPlatform ? platform : "default"}`,
+      { kind: "profile" },
+      query,
       () => api.profile(query),
       async (read) => (await import("./pages/profile.ts")).profilePage(read),
     );
@@ -142,19 +155,21 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
     const hasPlatform = url.searchParams.has("platform");
     const mode = url.searchParams.get("mode") ?? "competitive";
     const query = { kind: "player", puuid: parts[1]!, ...(hasPlatform ? { platform } : {}), mode } as const;
-    return fetchOrCached(
+    return swrOrDirect(
       api,
-      query,
       `html:${rev}:player/${parts[1]!.toLowerCase()}/${hasPlatform ? platform : "default"}/${mode}`,
+      { kind: "player" },
+      query,
       () => api.player(query),
       async (read) => (await import("./pages/player.ts")).playerPage(read),
     );
   }
   if (kind === "matches" && parts.length === 3) {
-    return fetchOrCached(
+    return swrOrDirect(
       api,
-      { kind: "match", region, matchId: first },
       `html:${rev}:match/${region}/${first.toLowerCase()}`,
+      { kind: "match", region },
+      { kind: "match", region, matchId: first },
       () => api.match({ region, matchId: first }),
       async (read) => (await import("./pages/match.ts")).matchPage(region, read),
     );
@@ -175,29 +190,28 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
         : Math.ceil(position / LEADERBOARD_PAGE_SIZE);
     const query = { kind: "leaderboard", region, page, platform, ...(act ? { act } : {}) } as const;
     const baseKey = `html:${rev}:board/${region}/${platform}/${act ?? "current"}/${page}/`;
-    if (position !== undefined && api.queryOrHtml) {
-      // Reuse the cached plain leaderboard page HTML for position jumps instead of re-rendering 900+ VNodes.
-      const res = await api.queryOrHtml<LeaderboardPage>(query, baseKey);
-      if ("cached" in res) {
+    const baseRoute: RouteDescriptor = { kind: "leaderboard", region, platform, ...(act ? { act } : {}) };
+    if (api.checkHtml) {
+      const res = await api.checkHtml(baseKey, baseRoute, query);
+      if (res.state === "building") return { loading: true };
+      if (position !== undefined) {
         const patched = patchPositionHtml(res.cached.html, position);
         if (patched !== null) {
-          const etag = await entityTag(patched);
-          return { cached: { ...res.cached, html: patched, etag } };
+          const etag = res.state === "fresh" ? await entityTag(patched) : "";
+          return { cached: { ...res.cached, html: patched, etag }, cacheable: res.state === "fresh" };
         }
-        // Position not on this page (400): fall through to full render from data.
+        // Position not on this page (400): render exact out-of-range error page.
         const { leaderboardPage } = await import("./pages/leaderboard.ts");
         return leaderboardPage(region, platformOf(platform), await api.leaderboard(query), act, position);
       }
-      const { leaderboardPage } = await import("./pages/leaderboard.ts");
-      return leaderboardPage(region, platformOf(platform), res.read, act, position);
+      return { cached: res.cached, cacheable: res.state === "fresh" };
     }
-    return fetchOrCached(
-      api,
-      query,
-      `${baseKey}${position ?? ""}`,
-      () => api.leaderboard(query),
-      async (read) =>
-        (await import("./pages/leaderboard.ts")).leaderboardPage(region, platformOf(platform), read, act, position),
+    return (await import("./pages/leaderboard.ts")).leaderboardPage(
+      region,
+      platformOf(platform),
+      await api.leaderboard(query),
+      act,
+      position,
     );
   }
   return (await import("./pages/status.ts")).notFoundPage();
@@ -211,35 +225,13 @@ interface Reply {
   readonly etag?: Promise<string>;
 }
 
-/** Patch a cached plain leaderboard page for a `?position=N` jump without re-rendering 900+ VNodes. */
-export const patchPositionHtml = (html: string, position: number): string | null => {
-  const rowNeedle = `<tr><td class="n">${position}</td>`;
-  const rowIdx = html.indexOf(rowNeedle);
-  if (rowIdx < 0) return null;
-  const inputNeedle = 'autocomplete="off" value>';
-  const inputIdx = html.indexOf(inputNeedle);
-  if (inputIdx < 0) return null;
-  return (
-    html.slice(0, inputIdx) +
-    `autocomplete="off" value="${position}">` +
-    html.slice(inputIdx + inputNeedle.length, rowIdx) +
-    `<tr id="position" aria-current="true"><td class="n">${position}</td>` +
-    html.slice(rowIdx + rowNeedle.length)
-  );
-};
-
 /** Cacheable 200s get an entity tag and answer a matching `If-None-Match` with 304. */
-const send = async (
-  { status, contentType, body, headers, etag: precomputed }: Reply,
-  ifNoneMatch?: string,
-  onCache?: (etag: string) => void,
-) => {
+const send = async ({ status, contentType, body, headers, etag: precomputed }: Reply, ifNoneMatch?: string) => {
   const all: Record<string, string> = { ...SECURITY_HEADERS, ...headers, "content-type": contentType };
   if (status !== 200 || headers["cache-control"] === NO_STORE) {
     return new Response(body, { status, headers: all });
   }
   const etag = await (precomputed ?? entityTag(body));
-  onCache?.(etag);
   if (ifNoneMatch !== undefined && matchesTag(ifNoneMatch, etag)) {
     delete all["content-type"];
     return new Response(null, { status: 304, headers: { ...all, etag } });
@@ -247,26 +239,41 @@ const send = async (
   return new Response(body, { status, headers: { ...all, etag } });
 };
 
-const sendCached = (cached: CachedHtml, extra: Readonly<Record<string, string>>, ifNoneMatch?: string) => {
+const sendCached = (
+  cached: CachedHtml,
+  cacheable: boolean,
+  extra: Readonly<Record<string, string>>,
+  ifNoneMatch?: string,
+) => {
+  const status = cached.status ?? 200;
+  const cacheControl = cacheable && status === 200 ? cached.cacheControl : NO_STORE;
   const all: Record<string, string> = {
     ...SECURITY_HEADERS,
     ...extra,
     ...cached.headers,
-    "cache-control": cached.cacheControl,
-    etag: cached.etag,
+    "cache-control": cacheControl,
   };
-  if (ifNoneMatch !== undefined && matchesTag(ifNoneMatch, cached.etag)) {
-    return new Response(null, { status: 304, headers: all });
+  if (cacheControl !== NO_STORE && cached.etag) {
+    all["etag"] = cached.etag;
+    if (ifNoneMatch !== undefined && matchesTag(ifNoneMatch, cached.etag)) {
+      return new Response(null, { status: 304, headers: all });
+    }
   }
-  return new Response(cached.html, { status: 200, headers: { ...all, "content-type": "text/html; charset=utf-8" } });
+  return new Response(cached.html, {
+    status,
+    headers: { ...all, "content-type": "text/html; charset=utf-8" },
+  });
 };
 
-const render = (page: Page, extra: Readonly<Record<string, string>>): Reply => ({
-  status: page.status,
-  contentType: "text/html; charset=utf-8",
-  body: Effect.runSync(renderDocument(page)),
-  headers: { ...extra, "cache-control": page.cacheControl, ...page.headers },
-});
+const render = async (page: Page, extra: Readonly<Record<string, string>>): Promise<Reply> => {
+  const [{ Effect }, { renderDocument }] = await Promise.all([import("effect"), import("./pages/layout.ts")]);
+  return {
+    status: page.status,
+    contentType: "text/html; charset=utf-8",
+    body: Effect.runSync(renderDocument(page)),
+    headers: { ...extra, "cache-control": page.cacheControl, ...page.headers },
+  };
+};
 
 export const handle = async (
   method: string,
@@ -280,7 +287,7 @@ export const handle = async (
     ? { "x-robots-tag": "noindex" }
     : {};
   if (method !== "GET" && method !== "HEAD") {
-    return send(render((await import("./pages/status.ts")).methodNotAllowedPage(), extra), undefined);
+    return send(await render((await import("./pages/status.ts")).methodNotAllowedPage(), extra), undefined);
   }
   if (url.pathname === "/robots.txt") {
     robotsTag ??= entityTag(ROBOTS);
@@ -313,24 +320,17 @@ export const handle = async (
       headers: { ...SECURITY_HEADERS, ...extra, location: found.location, "cache-control": NO_STORE },
     });
   }
-  if ("cached" in found) return sendCached(found.cached, extra, ifNoneMatch);
-  const page = "page" in found ? found.page : found;
-  const reply = render(page, extra);
-  const cacheEntry =
-    "page" in found && found.freshUntil !== undefined && page.status === 200 && page.cacheControl !== NO_STORE
-      ? { htmlKey: found.htmlKey, freshUntil: found.freshUntil }
-      : undefined;
-  return send(
-    reply,
-    ifNoneMatch,
-    cacheEntry
-      ? (etag) => {
-          api.putHtml?.(
-            cacheEntry.htmlKey,
-            { html: reply.body, etag, cacheControl: page.cacheControl, headers: page.headers ?? {} },
-            cacheEntry.freshUntil,
-          );
-        }
-      : undefined,
-  );
+  if ("loading" in found) {
+    return new Response(LOADING_HTML, {
+      status: 200,
+      headers: {
+        ...SECURITY_HEADERS,
+        "x-robots-tag": "noindex",
+        "cache-control": NO_STORE,
+        "content-type": "text/html; charset=utf-8",
+      },
+    });
+  }
+  if ("cached" in found) return sendCached(found.cached, found.cacheable, extra, ifNoneMatch);
+  return send(await render(found, extra), ifNoneMatch);
 };

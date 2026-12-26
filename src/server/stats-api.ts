@@ -2,19 +2,19 @@
 import type { Premier, Profile, ServiceStatus } from "./features.ts";
 import {
   type Account,
-  type CachedHtml,
   type ErrorBody,
   InvalidRequest,
   type LeaderboardPage,
   type MatchDetail,
   NotFound,
   type Outcome,
-  type PageOutcome,
   type PlayerOverview,
   type Query,
   RateLimited,
   type Read,
+  type RouteDescriptor,
   type StatsError,
+  type SwrOutcome,
   UpstreamBusy,
   UpstreamError,
 } from "../shared/api.ts";
@@ -34,8 +34,6 @@ export const toError = (body: ErrorBody): StatsError => {
   }
 };
 
-export type PageData<A> = { readonly cached: CachedHtml } | { readonly read: Read<A> };
-
 export interface StatsApi {
   readonly profile: (query: Extract<Query, { kind: "mastery" | "accolades" }>) => Promise<Read<Profile>>;
   readonly premier: (request: { region: string; name: string; tag: string }) => Promise<Read<Premier>>;
@@ -53,16 +51,17 @@ export interface StatsApi {
     readonly act?: string;
     readonly platform?: string;
   }) => Promise<Read<LeaderboardPage>>;
-  readonly queryOrHtml?: <A>(query: Query, htmlKey: string) => Promise<PageData<A>>;
-  readonly putHtml?: (htmlKey: string, page: CachedHtml, freshUntil: number) => void;
+  readonly checkHtml?: (
+    htmlKey: string,
+    route: RouteDescriptor,
+    query: Query,
+  ) => Promise<Exclude<SwrOutcome, { readonly ok: false }>>;
 }
 
-export interface HtmlCacheOps {
-  readonly queryOrHtml: (query: Query, htmlKey: string) => Promise<PageOutcome>;
-  readonly putHtml: (htmlKey: string, page: CachedHtml, freshUntil: number) => void;
-}
-
-export const createStatsApi = (call: (query: Query) => Promise<Outcome>, htmlOps?: HtmlCacheOps): StatsApi => {
+export const createStatsApi = (
+  call: (query: Query) => Promise<Outcome>,
+  checkHtml?: (htmlKey: string, route: RouteDescriptor, query: Query) => Promise<SwrOutcome>,
+): StatsApi => {
   const send = async <A>(query: Query): Promise<Read<A>> => {
     let outcome: Outcome;
     try {
@@ -81,20 +80,18 @@ export const createStatsApi = (call: (query: Query) => Promise<Outcome>, htmlOps
     player: (request) => send({ kind: "player", ...request }),
     match: (request) => send({ kind: "match", ...request }),
     leaderboard: (request) => send({ kind: "leaderboard", ...request }),
-    ...(htmlOps
+    ...(checkHtml
       ? {
-          queryOrHtml: async <A>(query: Query, htmlKey: string): Promise<PageData<A>> => {
-            let outcome: PageOutcome;
+          checkHtml: async (htmlKey: string, route: RouteDescriptor, query: Query) => {
+            let outcome: SwrOutcome;
             try {
-              outcome = await htmlOps.queryOrHtml(query, htmlKey);
+              outcome = await checkHtml(htmlKey, route, query);
             } catch {
               throw new UpstreamError({ message: "stats service unavailable" });
             }
             if (!outcome.ok) throw toError(outcome.error);
-            if ("cached" in outcome) return { cached: outcome.cached };
-            return { read: outcome.value as Read<A> };
+            return outcome;
           },
-          putHtml: htmlOps.putHtml,
         }
       : {}),
   };

@@ -580,74 +580,100 @@ describe("search form", () => {
     }),
   );
 
-  it.effect("caches rendered HTML per canonical key, preserves 304 ETag and never caches no-store pages", () =>
-    Effect.gen(function* () {
-      const store = createStore(createSqlite());
-      const gateway = createGateway({ source: sampleSource, store, perMinute: 1000 });
-      const backend = createBackend(gateway);
-      const htmlCache = new Map<string, { page: import("../src/shared/api.ts").CachedHtml; freshUntil: number }>();
-      let dataCalls = 0;
-      const api = createStatsApi((query) => backend.query(query, "v1"), {
-        queryOrHtml: async (query, htmlKey) => {
-          const hit = htmlCache.get(htmlKey);
-          if (hit && Date.now() < hit.freshUntil) return { ok: true, cached: hit.page };
-          dataCalls++;
-          return backend.query(query, "v1");
-        },
-        putHtml: (htmlKey, page, freshUntil) => {
-          htmlCache.set(htmlKey, { page, freshUntil });
-        },
-      });
-      const first = yield* get(fox, api);
-      assert.strictEqual(first.status, 200);
-      assert.strictEqual(dataCalls, 1);
-      // Edge-miss query param (?cb=1) hits cached HTML without re-querying data.
-      const second = yield* get(`${fox}?cb=1`, api);
-      assert.strictEqual(second.body, first.body);
-      assert.strictEqual(second.headers.get("etag"), first.headers.get("etag"));
-      assert.strictEqual(dataCalls, 1);
-      // 304 works from cached HTML.
-      const notModified = yield* get(`${fox}?cb=2`, api, "GET", first.headers.get("etag") ?? undefined);
-      assert.strictEqual(notModified.status, 304);
-      assert.strictEqual(dataCalls, 1);
-      // Mode/platform variants use distinct keys.
-      const unrated = yield* get(`${fox}?mode=unrated`, api);
-      assert.notStrictEqual(unrated.body, first.body);
-      assert.strictEqual(dataCalls, 2);
-      // Stale (no-store) pages are never cached.
-      let cachedStale = false;
-      const staleApi = createStatsApi(
-        async () => ({
-          ok: true,
-          value: {
-            data: { reports: null, queues: null },
-            meta: { source: "live", fetchedAt: 0, stale: true, freshUntil: Date.now() + 60_000 },
+  it.effect(
+    "runs SWR loading shell, 2-stage alarm rebuild, stale-while-revalidate, dedup, position jump and error paths",
+    () =>
+      Effect.gen(function* () {
+        const { createSwrCoordinator } = yield* Effect.promise(() => import("../src/server/swr.ts"));
+        const { renderRouteHtml } = yield* Effect.promise(() => import("../src/server/render-route.ts"));
+        let clock = Date.now();
+        let alarms = 0;
+        const sql = createSqlite();
+        const store = createStore(sql);
+        const gateway = createGateway({ source: sampleSource, store, perMinute: 1000, now: () => clock });
+        const backend = createBackend(gateway, () => clock);
+        const swr = createSwrCoordinator({
+          sql,
+          store,
+          backend,
+          render: renderRouteHtml,
+          scheduleAlarm: () => {
+            alarms++;
           },
-        }),
-        {
-          queryOrHtml: async () => ({
-            ok: true,
-            value: {
-              data: { reports: null, queues: null },
-              meta: { source: "live", fetchedAt: 0, stale: true, freshUntil: Date.now() + 60_000 },
-            },
-          }),
-          putHtml: () => {
-            cachedStale = true;
-          },
-        },
-      );
-      const staleRes = yield* get("/status/eu", staleApi);
-      assert.strictEqual(staleRes.headers.get("cache-control"), "no-store");
-      assert.strictEqual(cachedStale, false);
-      // Position jump reuses cached plain leaderboard HTML byte-for-byte.
-      const plainBoard = yield* get("/leaderboard/eu?page=2", api);
-      const jumpedCached = yield* get("/leaderboard/eu?position=109", api);
-      const jumpedFresh = yield* get("/leaderboard/eu?position=109", makeSampleApi());
-      assert.strictEqual(plainBoard.status, 200);
-      assert.strictEqual(jumpedCached.status, 200);
-      assert.strictEqual(jumpedCached.body, jumpedFresh.body);
-      assert.strictEqual(jumpedCached.headers.get("etag"), jumpedFresh.headers.get("etag"));
-    }),
+          now: () => clock,
+        });
+        const api = createStatsApi(
+          (query) => backend.query(query, "v1"),
+          (htmlKey, route, query) => swr.checkHtml(htmlKey, route, query, "v1"),
+        );
+
+        // 1. Never built -> returns bare self-refreshing loading shell (no-store, noindex) and schedules 1 alarm.
+        const shell1 = yield* get(fox, api);
+        assert.strictEqual(shell1.status, 200);
+        assert.strictEqual(shell1.headers.get("cache-control"), "no-store");
+        assert.strictEqual(shell1.headers.get("x-robots-tag"), "noindex");
+        assert.include(shell1.body, '<meta http-equiv="refresh" content="2">');
+        assert.include(shell1.body, "Fetching data, this page refreshes itself.");
+        assert.strictEqual(alarms, 1);
+
+        // 2. Concurrent / repeat visit while building is deduped (no extra alarm).
+        const shell2 = yield* get(`${fox}?cb=1`, api);
+        assert.include(shell2.body, "Fetching data, this page refreshes itself.");
+        assert.strictEqual(alarms, 1);
+
+        // 3. Alarm stage 1 (fetch) + stage 2 (render) builds and caches HTML.
+        yield* Effect.promise(() => swr.runAlarm());
+        assert.strictEqual(alarms, 2);
+        yield* Effect.promise(() => swr.runAlarm());
+
+        // 4. Fresh hit serves rendered HTML + ETag + 304.
+        const fresh = yield* get(`${fox}?cb=2`, api);
+        assert.strictEqual(fresh.status, 200);
+        assert.include(fresh.body, "SampleFox");
+        assert.isNotNull(fresh.headers.get("etag"));
+        assert.notStrictEqual(fresh.headers.get("cache-control"), "no-store");
+        const notModified = yield* get(`${fox}?cb=3`, api, "GET", fresh.headers.get("etag") ?? undefined);
+        assert.strictEqual(notModified.status, 304);
+
+        // 5. Past freshUntil (within staleUntil) -> serves stale HTML immediately (no-store) + schedules background rebuild.
+        clock += 10 * 60_000;
+        const alarmsBeforeStale = alarms;
+        const staleHit = yield* get(`${fox}?cb=4`, api);
+        assert.strictEqual(staleHit.status, 200);
+        assert.strictEqual(staleHit.headers.get("cache-control"), "no-store");
+        assert.include(staleHit.body, "SampleFox");
+        assert.strictEqual(alarms, alarmsBeforeStale + 1);
+        // Finish background rebuild -> fresh again!
+        yield* Effect.promise(() => swr.runAlarm());
+        yield* Effect.promise(() => swr.runAlarm());
+        const rebuilt = yield* get(`${fox}?cb=5`, api);
+        assert.notStrictEqual(rebuilt.headers.get("cache-control"), "no-store");
+
+        // 6. Past staleUntil -> falls back to loading shell again.
+        clock += 2 * 86_400_000;
+        const expired = yield* get(`${fox}?cb=6`, api);
+        assert.include(expired.body, "Fetching data, this page refreshes itself.");
+        yield* Effect.promise(() => swr.runAlarm());
+        yield* Effect.promise(() => swr.runAlarm());
+
+        // 7. Position jump reuses cached plain leaderboard HTML byte-for-byte.
+        yield* get("/leaderboard/eu?page=2", api);
+        yield* Effect.promise(() => swr.runAlarm());
+        yield* Effect.promise(() => swr.runAlarm());
+        const jumpedCached = yield* get("/leaderboard/eu?position=109", api);
+        const jumpedFresh = yield* get("/leaderboard/eu?position=109", makeSampleApi());
+        assert.strictEqual(jumpedCached.status, 200);
+        assert.strictEqual(jumpedCached.body, jumpedFresh.body);
+        assert.strictEqual(jumpedCached.headers.get("etag"), jumpedFresh.headers.get("etag"));
+
+        // 8. Error path (404 NotFound) surfaces real 404 after alarm fetch instead of looping on shell.
+        const missingPath = `/players/${samplePuuid(99)}`;
+        const missingShell = yield* get(missingPath, api);
+        assert.include(missingShell.body, "Fetching data, this page refreshes itself.");
+        yield* Effect.promise(() => swr.runAlarm());
+        const missing404 = yield* get(missingPath, api);
+        assert.strictEqual(missing404.status, 404);
+        assert.strictEqual(missing404.headers.get("cache-control"), "no-store");
+      }),
   );
 });

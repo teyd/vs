@@ -67,6 +67,8 @@ export interface Meta {
   readonly stale: boolean;
   /** Epoch milliseconds until which all data in this response remains fresh. */
   readonly freshUntil?: number;
+  /** Epoch milliseconds until which stale data/HTML may still be served while revalidating. */
+  readonly staleUntil?: number;
 }
 
 export interface Read<A> {
@@ -238,15 +240,33 @@ export type Query =
       readonly platform?: string;
     };
 
+export type RouteDescriptor =
+  | { readonly kind: "status"; readonly region: string }
+  | { readonly kind: "premier"; readonly region: string; readonly name: string; readonly tag: string }
+  | { readonly kind: "profile" }
+  | { readonly kind: "player" }
+  | { readonly kind: "match"; readonly region: string }
+  | {
+      readonly kind: "leaderboard";
+      readonly region: string;
+      readonly platform: string;
+      readonly act?: string;
+      readonly position?: number;
+    };
+
 export interface CachedHtml {
   readonly html: string;
   readonly etag: string;
   readonly cacheControl: string;
   readonly headers: Readonly<Record<string, string>>;
+  readonly status?: number;
 }
 
 export type Outcome<A = unknown> =
   | { readonly ok: true; readonly value: Read<A> }
   | { readonly ok: false; readonly error: ErrorBody };
 
-export type PageOutcome<A = unknown> = Outcome<A> | { readonly ok: true; readonly cached: CachedHtml };
+export type SwrOutcome =
+  | { readonly ok: true; readonly state: "fresh" | "stale" | "nostore"; readonly cached: CachedHtml }
+  | { readonly ok: true; readonly state: "building" }
+  | { readonly ok: false; readonly error: ErrorBody };
