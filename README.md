@@ -30,10 +30,16 @@ For live data, set `HENRIK_API_KEY` in `.env.local` and restart the dev server.
 
 Use [Alchemy](https://alchemy.run/) to deploy to the Cloudflare Workers free plan.
 
+Locally, authenticate once with an Alchemy profile and deploy without an API token:
+
 1. Connect Cloudflare with `mise exec -- pnpm exec alchemy profile edit`.
 2. Set `CLOUDFLARE_ACCOUNT_ID` and `HENRIK_API_KEY` in `.env.local`.
 3. Preview the changes with `mise exec -- pnpm run plan`.
-4. Run `mise exec -- pnpm run deploy` to deploy and print the site URL.
+4. Run `mise exec -- pnpm exec alchemy deploy --stage prod --no-input --yes` to deploy and print the site URL. `pnpm run deploy` also runs checks and tests first; pass Alchemy flags through `pnpm exec alchemy deploy` as above.
+
+CI runs on pushes to `master` and on manual dispatches. The `verify` job runs checks and tests without secrets. The `deploy` job targets the GitHub `production` environment, so it waits for reviewer approval before deploying.
+
+Set these secrets in the `production` environment: `CLOUDFLARE_API_TOKEN` (a scoped token with Workers Scripts edit access), `CLOUDFLARE_ACCOUNT_ID`, `HENRIK_API_KEY` and `HENRIK_REQUESTS_PER_MINUTE`.
 
 ---
 
