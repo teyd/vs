@@ -131,3 +131,6 @@ export const renderDocument = (page: Page) =>
         `<!doctype html><html ${htmlAttributes}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#121212"><link rel="icon" href="data:,">${head}<style>${STYLE}</style></head><body>${html}</body></html>`,
     ),
   );
+
+// Warm up Effect UI's synchronous renderer during isolate startup (1 s budget) instead of the first request (10 ms).
+Effect.runSync(renderDocument({ status: 200, title: "", description: "", cacheControl: NO_STORE, body: () => [] }));

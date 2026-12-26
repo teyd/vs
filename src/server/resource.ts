@@ -59,7 +59,7 @@ export const cacheKey = (resource: Resource): string => {
     case "match":
       return `match/v3/${resource.region}/${resource.matchId.toLowerCase()}`;
     case "leaderboard":
-      return `board/${resource.region}/${resource.platform}/${resource.act ?? "current"}`;
+      return `board/${resource.region}/${resource.platform}/${resource.act ?? "current"}/${resource.page}`;
     default:
       return `${resource.kind}/${resource.region}/${resource.platform}/${resource.puuid}`;
   }
@@ -96,7 +96,7 @@ export const upstreamPath = (resource: Resource): string => {
     case "match":
       return `/v4/match/${resource.region}/${part(resource.matchId)}`;
     case "leaderboard":
-      return `/v3/leaderboard/${resource.region}/${resource.platform}?page=1&size=${BOARD_SIZE}${resource.act ? `&season_id=${resource.act}` : ""}`;
+      return `/v3/leaderboard/${resource.region}/${resource.platform}?page=${resource.page}&size=${LEADERBOARD_PAGE_SIZE}${resource.act ? `&season_id=${resource.act}` : ""}`;
   }
 };
 

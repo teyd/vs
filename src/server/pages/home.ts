@@ -1,8 +1,7 @@
 /** The search form, which doubles as the invalid-input state, and the redirect it submits to. */
-import { Effect } from "effect";
 import { isRiotName, isRiotTag } from "../../shared/api.ts";
-import { StatsApi } from "../stats-api.ts";
-import { errorBody } from "../backend.ts";
+import { errorBody, isStatsError } from "../backend.ts";
+import type { StatsApi } from "../stats-api.ts";
 import { errorPage, sectionMessage } from "./status.ts";
 import { playerPath } from "./format.ts";
 import { type H, NO_STORE, type Page, CACHE_STATIC } from "./layout.ts";
@@ -62,21 +61,18 @@ const parseRiotId = (value: string): { readonly name: string; readonly tag: stri
 };
 
 /** Turns the form's query into the player's address, or the form again with what is wrong. */
-export const search = (params: URLSearchParams) =>
-  Effect.gen(function* () {
-    const value = (params.get("riot-id") ?? "").trim();
-    const parsed = parseRiotId(value);
-    if (typeof parsed === "string") return homePage(value, parsed);
-    const api = yield* StatsApi;
-    return yield* api.account(parsed).pipe(
-      Effect.match({
-        onSuccess: ({ data }) => ({ location: playerPath(data.puuid) }),
-        onFailure: (error) => {
-          const body = errorBody(error);
-          const page = errorPage(body);
-          const message = body._tag === "NotFound" ? "Player not found. Check the name and tag." : sectionMessage(body);
-          return { ...homePage(value, message, page.status), ...(page.headers ? { headers: page.headers } : {}) };
-        },
-      }),
-    );
-  });
+export const search = async (params: URLSearchParams, api: StatsApi): Promise<Page | { readonly location: string }> => {
+  const value = (params.get("riot-id") ?? "").trim();
+  const parsed = parseRiotId(value);
+  if (typeof parsed === "string") return homePage(value, parsed);
+  try {
+    const { data } = await api.account(parsed);
+    return { location: playerPath(data.puuid) };
+  } catch (error) {
+    if (!isStatsError(error)) throw error;
+    const body = errorBody(error);
+    const page = errorPage(body);
+    const message = body._tag === "NotFound" ? "Player not found. Check the name and tag." : sectionMessage(body);
+    return { ...homePage(value, message, page.status), ...(page.headers ? { headers: page.headers } : {}) };
+  }
+};

@@ -1,7 +1,4 @@
 /** Where upstream answers come from: the live HenrikDev API or sample fixtures. */
-import { Context, Data, Effect, Layer, Redacted } from "effect";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { sampleBody } from "./fixtures.ts";
 import { type Resource, upstreamPath } from "./resource.ts";
 
@@ -13,50 +10,45 @@ export interface Answer {
 }
 
 /** Deliberately carries no cause: a transport error could hold the request and its key. */
-export class Unreachable extends Data.TaggedError("Unreachable")<{}> {}
-
-export class DataSource extends Context.Service<
-  DataSource,
-  {
-    readonly kind: "live" | "sample";
-    readonly get: (resource: Resource) => Effect.Effect<Answer, Unreachable>;
+export class Unreachable extends Error {
+  readonly _tag = "Unreachable" as const;
+  constructor() {
+    super("Unreachable");
   }
->()("valstats/DataSource") {}
+}
+
+export interface DataSource {
+  readonly kind: "live" | "sample";
+  readonly get: (resource: Resource) => Promise<Answer>;
+}
 
 export const BASE_URL = "https://api.henrikdev.xyz/valorant";
-const TIMEOUT = "10 seconds";
+const TIMEOUT_MS = 10_000;
 
-export const liveSource = (key: Redacted.Redacted<string>) =>
-  Layer.effect(
-    DataSource,
-    Effect.gen(function* () {
-      const client = yield* HttpClient.HttpClient;
-      return DataSource.of({
-        kind: "live",
-        get: (resource) =>
-          Effect.gen(function* () {
-            const request = HttpClientRequest.get(`${BASE_URL}${upstreamPath(resource)}`).pipe(
-              HttpClientRequest.setHeader("authorization", Redacted.value(key)),
-            );
-            const response = yield* client.execute(request);
-            const body: unknown = response.status === 200 ? yield* response.json : null;
-            return { status: response.status, headers: response.headers, body };
-          }).pipe(
-            Effect.timeout(TIMEOUT),
-            Effect.catch(() => Effect.fail(new Unreachable())),
-          ),
+export const liveSource = (key: string, fetchFn: typeof fetch = fetch): DataSource => ({
+  kind: "live",
+  get: async (resource) => {
+    try {
+      const response = await fetchFn(`${BASE_URL}${upstreamPath(resource)}`, {
+        headers: { authorization: key },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
       });
-    }),
-  );
+      const headers: Record<string, string> = {};
+      response.headers.forEach((value, name) => {
+        headers[name.toLowerCase()] = value;
+      });
+      const body: unknown = response.status === 200 ? await response.json() : null;
+      return { status: response.status, headers, body };
+    } catch {
+      throw new Unreachable();
+    }
+  },
+});
 
-export const sampleSource = Layer.succeed(
-  DataSource,
-  DataSource.of({
-    kind: "sample",
-    get: (resource) =>
-      Effect.sync(() => {
-        const body = sampleBody(resource);
-        return { status: body === undefined ? 404 : 200, headers: {}, body };
-      }),
-  }),
-);
+export const sampleSource: DataSource = {
+  kind: "sample",
+  get: async (resource) => {
+    const body = sampleBody(resource);
+    return { status: body === undefined ? 404 : 200, headers: {}, body };
+  },
+};

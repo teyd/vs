@@ -1,8 +1,8 @@
 import "varlock/auto-load";
 import * as Alchemy from "alchemy";
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { Effect, Layer } from "effect";
-import Valstats from "./src/server/index.ts";
+import { Effect, Layer, Redacted } from "effect";
+import type { StatsObject } from "./src/server/stats-object.ts";
 
 import { execFileSync } from "node:child_process";
 
@@ -18,8 +18,6 @@ function revision() {
   }
 }
 
-process.env["VS_REVISION"] = revision();
-
 export default Alchemy.Stack(
   "Valstats",
   // `alchemy dev` keeps its state in .alchemy/ and never bootstraps a remote store, whatever the
@@ -30,9 +28,23 @@ export default Alchemy.Stack(
       Effect.map(Alchemy.ALCHEMY_DEV, (dev) => (dev ? Alchemy.localState() : Cloudflare.state())),
     ).pipe(Layer.orDie),
   },
-  // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- Alchemy's Worker class type carries `any` in its requirements
   Effect.gen(function* () {
-    const worker = yield* Valstats;
+    const worker = yield* Cloudflare.Worker("Valstats", {
+      name: "vs",
+      main: "./src/server/index.ts",
+      // Newest date the installed workerd (1.20261117.1) accepts.
+      compatibility: { date: "2026-11-17" },
+      observability: { enabled: true },
+      dev: { port: 8787 },
+      // Workers Cache answers from the edge without running the Worker, so hits skip the visitor limiter.
+      cache: { enabled: true, crossVersionCache: false },
+      env: {
+        VS_REVISION: revision(),
+        HENRIK_REQUESTS_PER_MINUTE: process.env["HENRIK_REQUESTS_PER_MINUTE"] ?? "30",
+        ...(process.env["HENRIK_API_KEY"] ? { HENRIK_API_KEY: Redacted.make(process.env["HENRIK_API_KEY"]) } : {}),
+        StatsObject: Cloudflare.DurableObject<StatsObject>("StatsObject", { storage: "sqlite" }),
+      },
+    });
     return { url: worker.url };
   }),
 );

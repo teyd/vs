@@ -67,6 +67,9 @@ describe("decode", () => {
   it("rejects unknown shapes and encodes path parts", () => {
     expect(Result.isFailure(decodeResource({ kind: "account", name: "a", tag: "b" }, { data: {} }))).toBe(true);
     expect(upstreamPath({ kind: "account", name: "a b/?", tag: "x#1" })).toBe("/v2/account/a%20b%2F%3F/x%231");
+    expect(upstreamPath({ kind: "leaderboard", region: "eu", platform: "pc", page: 76 })).toBe(
+      "/v3/leaderboard/eu/pc?page=76&size=100",
+    );
   });
 
   it("names the failing field without quoting response values", () => {
@@ -99,7 +102,7 @@ describe("decode", () => {
     });
     expect(Result.isFailure(bad)).toBe(true);
     const failure = Result.isFailure(bad) ? bad.failure : "";
-    expect(failure).toBe('at ["data"]["players"][0]["rr"]');
+    expect(failure).toContain('["rr"]');
     expect(failure).not.toContain("bad-rr-value");
     expect(failure).not.toContain("SecretPlayer");
   });

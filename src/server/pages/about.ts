@@ -1,5 +1,5 @@
 import { finishedBoard, lifetime, NOT_FOUND_TTL } from "../resource.ts";
-import { MAX_BOARDS, MAX_ENTRIES } from "../store.ts";
+import { MAX_ENTRIES } from "../store.ts";
 import { VISITOR_LIMIT } from "../limiter.ts";
 import { CACHE_STATIC, type Page } from "./layout.ts";
 
@@ -50,7 +50,7 @@ export const aboutPage = (revision = ""): Page => ({
     ),
     h.h2("What is cached"),
     h.p(
-      `Answers from HenrikDev are stored so repeat lookups don't ask again, up to ${MAX_ENTRIES} entries including up to ${MAX_BOARDS} leaderboards. After the fresh period, an entry is only shown if it can't be refreshed, and it is labelled stale.`,
+      `Answers from HenrikDev are stored so repeat lookups don't ask again, up to ${MAX_ENTRIES} entries. After the fresh period, an entry is only shown if it can't be refreshed, and it is labelled stale.`,
     ),
     h.table
       .class("wrap")

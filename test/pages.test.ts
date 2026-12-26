@@ -1,46 +1,38 @@
 import { actTotal } from "../src/server/pages/player.ts";
 import { createHash } from "node:crypto";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Effect } from "effect";
 import { handle } from "../src/server/app.ts";
-import { makeBackend } from "../src/server/backend.ts";
-import { samplePuuid, sampleMatchId } from "../src/server/fixtures.ts";
-import { Gateway } from "../src/server/gateway.ts";
+import { createBackend } from "../src/server/backend.ts";
+import { sampleMatchId, samplePuuid } from "../src/server/fixtures.ts";
+import { createGateway } from "../src/server/gateway.ts";
 import { STYLE } from "../src/server/pages/layout.ts";
 import { sampleSource } from "../src/server/source.ts";
-import { StatsApi } from "../src/server/stats-api.ts";
-import { Store } from "../src/server/store.ts";
+import { createStatsApi, type StatsApi } from "../src/server/stats-api.ts";
+import { createStore } from "../src/server/store.ts";
 import type { ErrorBody, Outcome, Query } from "../src/shared/api.ts";
-import { sqlite } from "./sqlite.ts";
+import { createSqlite } from "./sqlite.ts";
 
-const gateway = Gateway.layer(1000).pipe(Layer.provide([sampleSource, Store.layer.pipe(Layer.provide(sqlite))]));
-const sample = Layer.unwrap(
-  Effect.map(makeBackend, (backend) => StatsApi.layer((query: Query) => backend.query(query, "test"))),
-).pipe(Layer.provide(gateway));
-const failing = (error: ErrorBody) => StatsApi.layer(() => Effect.succeed<Outcome>({ ok: false, error }));
-const answering = (value: unknown) =>
-  StatsApi.layer(() =>
-    Effect.succeed<Outcome>({ ok: true, value: { data: value, meta: { source: "live", fetchedAt: 0, stale: true } } }),
-  );
+const makeSampleApi = (): StatsApi => {
+  const gateway = createGateway({ source: sampleSource, store: createStore(createSqlite()), perMinute: 1000 });
+  const backend = createBackend(gateway);
+  let seq = 0;
+  return createStatsApi((query: Query) => backend.query(query, `test-${++seq}`));
+};
+const sample = makeSampleApi();
+const failing = (error: ErrorBody): StatsApi => createStatsApi(async (): Promise<Outcome> => ({ ok: false, error }));
+const answering = (value: unknown): StatsApi =>
+  createStatsApi(async (): Promise<Outcome> => ({
+    ok: true,
+    value: { data: value, meta: { source: "live", fetchedAt: 0, stale: true } },
+  }));
 
-const get = (
-  path: string,
-  layer: Layer.Layer<StatsApi> = sample,
-  method = "GET",
-  ifNoneMatch?: string,
-  revision?: string,
-) =>
-  handle(method, new URL(path, "http://valstats"), ifNoneMatch, revision).pipe(
-    Effect.provide(layer),
-    Effect.flatMap((response) => {
-      const web = HttpServerResponse.toWeb(response);
-      return Effect.map(
-        Effect.promise(() => web.text()),
-        (body) => ({ status: web.status, headers: web.headers, body }),
-      );
-    }),
-  );
+const get = (path: string, api: StatsApi = sample, method = "GET", ifNoneMatch?: string, revision?: string) =>
+  Effect.promise(async () => {
+    const web = await handle(method, new URL(path, "http://valstats"), api, ifNoneMatch, revision);
+    const body = await web.text();
+    return { status: web.status, headers: web.headers, body };
+  });
 
 const fox = `/players/${samplePuuid(0)}`;
 const EVIL = '<script>alert("x")</script>&';
@@ -281,10 +273,12 @@ describe("pages", () => {
 
   it.effect("answers a crash with an uncached 500", () =>
     Effect.gen(function* () {
-      const page = yield* get(
-        "/leaderboard/eu",
-        StatsApi.layer(() => Effect.die("boom")),
-      );
+      const page = yield* get("/leaderboard/eu", {
+        ...sample,
+        leaderboard: async () => {
+          throw new Error("boom");
+        },
+      });
       assert.strictEqual(page.status, 500);
       assert.strictEqual(page.headers.get("cache-control"), "no-store");
       assert.notInclude(page.body, "boom");
@@ -509,7 +503,9 @@ describe("pages", () => {
   );
   it.effect("shows no ranking for console and asks the data source for none", () =>
     Effect.gen(function* () {
-      const untouched = StatsApi.layer(() => Effect.die("no lookup expected"));
+      const untouched = createStatsApi(async () => {
+        throw new Error("no lookup expected");
+      });
       const page = yield* get("/leaderboard/eu?platform=console", untouched);
       assert.strictEqual(page.status, 200);
       assert.include(page.body, "no console leaderboard");

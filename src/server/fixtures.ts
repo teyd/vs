@@ -155,12 +155,14 @@ const rankHistory = {
   })),
 };
 
-const leaderboard = () => {
+const leaderboard = (page: number) => {
+  const start = (page - 1) * 100;
+  const count = Math.max(0, Math.min(100, 200 - start));
   return {
     data: {
       updated_at: day(0),
-      players: Array.from({ length: 200 }, (_, i) => {
-        const rank = 1 + i;
+      players: Array.from({ length: count }, (_, i) => {
+        const rank = start + 1 + i;
         const anonymized = rank % 9 === 0;
         return {
           leaderboard_rank: rank,
@@ -220,7 +222,7 @@ export const sampleBody = (resource: Resource): unknown => {
         tournament_matches: [],
       },
     };
-  if (resource.kind === "leaderboard") return leaderboard();
+  if (resource.kind === "leaderboard") return leaderboard(resource.page);
   if (resource.kind === "match") {
     const mode = modes[Math.floor(Number(resource.matchId.slice(-12)) / 10)];
     const found = mode && games(mode).find((m) => m.metadata.match_id === resource.matchId.toLowerCase());

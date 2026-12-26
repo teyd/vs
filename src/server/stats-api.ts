@@ -1,6 +1,5 @@
-/** The typed read API for the pages. Provide it in the Worker with `StatsApi.layer`. */
-import type { Profile, Premier, ServiceStatus } from "./features.ts";
-import { Context, Effect, Layer } from "effect";
+/** The typed read API for the pages. */
+import type { Premier, Profile, ServiceStatus } from "./features.ts";
 import {
   type Account,
   type ErrorBody,
@@ -33,59 +32,43 @@ export const toError = (body: ErrorBody): StatsError => {
   }
 };
 
-export class StatsApi extends Context.Service<
-  StatsApi,
-  {
-    readonly profile: (
-      query: Extract<Query, { kind: "mastery" | "accolades" }>,
-    ) => Effect.Effect<Read<Profile>, StatsError>;
-    readonly premier: (request: {
-      region: string;
-      name: string;
-      tag: string;
-    }) => Effect.Effect<Read<Premier>, StatsError>;
-    readonly status: (region: string) => Effect.Effect<Read<ServiceStatus>, StatsError>;
-    readonly account: (request: { name: string; tag: string }) => Effect.Effect<Read<Account>, StatsError>;
-    readonly player: (request: {
-      readonly puuid: string;
-      readonly mode?: string;
-      readonly platform?: string;
-    }) => Effect.Effect<Read<PlayerOverview>, StatsError>;
-    readonly match: (request: {
-      readonly region: string;
-      readonly matchId: string;
-    }) => Effect.Effect<Read<MatchDetail>, StatsError>;
-    readonly leaderboard: (request: {
-      readonly region: string;
-      readonly page: number;
-      readonly act?: string;
-      readonly platform?: string;
-    }) => Effect.Effect<Read<LeaderboardPage>, StatsError>;
-  }
->()("valstats/StatsApi") {
-  static readonly make = <E>(call: (query: Query) => Effect.Effect<Outcome, E>) => {
-    const send = <A>(query: Query) =>
-      call(query).pipe(
-        Effect.mapError(() => new UpstreamError({ message: "stats service unavailable" })),
-        Effect.flatMap((outcome): Effect.Effect<Read<A>, StatsError> =>
-          outcome.ok ? Effect.succeed(outcome.value as Read<A>) : Effect.fail(toError(outcome.error)),
-        ),
-      );
-    return StatsApi.of({
-      profile: (query) => send(query),
-      premier: (request) => send({ kind: "premier", ...request }),
-      status: (region) => send({ kind: "status", region }),
-      account: (request) => send({ kind: "account", ...request }),
-      player: (request) => send({ kind: "player", ...request }),
-      match: (request) => send({ kind: "match", ...request }),
-      leaderboard: (request) => send({ kind: "leaderboard", ...request }),
-    });
-  };
-  static readonly layer = <E, R>(call: (query: Query) => Effect.Effect<Outcome, E, R>) =>
-    Layer.effect(
-      StatsApi,
-      Effect.map(Effect.context<R>(), (context) =>
-        StatsApi.make((query) => Effect.provideContext(call(query), context)),
-      ),
-    );
+export interface StatsApi {
+  readonly profile: (query: Extract<Query, { kind: "mastery" | "accolades" }>) => Promise<Read<Profile>>;
+  readonly premier: (request: { region: string; name: string; tag: string }) => Promise<Read<Premier>>;
+  readonly status: (region: string) => Promise<Read<ServiceStatus>>;
+  readonly account: (request: { name: string; tag: string }) => Promise<Read<Account>>;
+  readonly player: (request: {
+    readonly puuid: string;
+    readonly mode?: string;
+    readonly platform?: string;
+  }) => Promise<Read<PlayerOverview>>;
+  readonly match: (request: { readonly region: string; readonly matchId: string }) => Promise<Read<MatchDetail>>;
+  readonly leaderboard: (request: {
+    readonly region: string;
+    readonly page: number;
+    readonly act?: string;
+    readonly platform?: string;
+  }) => Promise<Read<LeaderboardPage>>;
 }
+
+export const createStatsApi = (call: (query: Query) => Promise<Outcome>): StatsApi => {
+  const send = async <A>(query: Query): Promise<Read<A>> => {
+    let outcome: Outcome;
+    try {
+      outcome = await call(query);
+    } catch {
+      throw new UpstreamError({ message: "stats service unavailable" });
+    }
+    if (outcome.ok) return outcome.value as Read<A>;
+    throw toError(outcome.error);
+  };
+  return {
+    profile: (query) => send(query),
+    premier: (request) => send({ kind: "premier", ...request }),
+    status: (region) => send({ kind: "status", region }),
+    account: (request) => send({ kind: "account", ...request }),
+    player: (request) => send({ kind: "player", ...request }),
+    match: (request) => send({ kind: "match", ...request }),
+    leaderboard: (request) => send({ kind: "leaderboard", ...request }),
+  };
+};
