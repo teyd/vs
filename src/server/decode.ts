@@ -12,7 +12,6 @@ import type {
   RankHistoryEntry,
 } from "../shared/api.ts";
 import { BOARD_SIZE, LEADERBOARD_PAGE_SIZE, type Resource } from "./resource.ts";
-import { dedupeStoredMatches, isValidRiotId, type StoredMatchStub } from "./name-history.ts";
 
 import {
   MasteryBody,
@@ -101,13 +100,6 @@ const Match = Schema.Struct({
 });
 
 const MatchListBody = Schema.Struct({ data: Schema.Unknown });
-const StoredMatchesListOuter = Schema.Struct({
-  results: maybe(Schema.Struct({ total: maybe(N), returned: maybe(N), after: maybe(N) })),
-  data: Schema.Unknown,
-});
-const MatchIdentityOuter = Schema.Struct({
-  data: Schema.Struct({ players: Schema.Unknown }),
-});
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -369,56 +361,6 @@ const validateHistoryEntries = (raw: unknown, basePath: string): Result.Result<A
   return Result.succeed(out);
 };
 
-const validateStoredMatchesList = (
-  body: typeof StoredMatchesListOuter.Type,
-): Result.Result<
-  { readonly total: number; readonly after: number; readonly matches: ReadonlyArray<StoredMatchStub> },
-  string
-> => {
-  const raw = body.data;
-  if (!Array.isArray(raw)) return Result.fail('at ["data"]');
-  const rows: StoredMatchStub[] = [];
-  for (let i = 0; i < raw.length; i++) {
-    const item = raw[i];
-    if (!isObj(item)) return Result.fail(`at ["data"][${i}]`);
-    const meta = item["meta"];
-    if (!isObj(meta)) return Result.fail(`at ["data"][${i}]["meta"]`);
-    const matchId = meta["id"];
-    if (typeof matchId !== "string") return Result.fail(`at ["data"][${i}]["meta"]["id"]`);
-    const startedAt = meta["started_at"];
-    if (typeof startedAt !== "string") return Result.fail(`at ["data"][${i}]["meta"]["started_at"]`);
-    const stats = item["stats"];
-    const name = isObj(stats) && typeof stats["name"] === "string" ? stats["name"] : null;
-    const tag = isObj(stats) && typeof stats["tag"] === "string" ? stats["tag"] : null;
-    rows.push(isValidRiotId(name, tag) ? { matchId, startedAt, name: name!, tag: tag! } : { matchId, startedAt });
-  }
-  const matches = dedupeStoredMatches(rows);
-  const total = Math.max(body.results?.total ?? 0, matches.length);
-  const after = Math.max(0, body.results?.after ?? 0);
-  return Result.succeed({ total, after, matches });
-};
-
-const extractMatchIdentity = (
-  rawPlayers: unknown,
-  puuid: string,
-): Result.Result<{ readonly name: string; readonly tag: string } | null, string> => {
-  if (!Array.isArray(rawPlayers)) return Result.fail('at ["data"]["players"]');
-  const target = puuid.toLowerCase();
-  for (let i = 0; i < rawPlayers.length; i++) {
-    const p = rawPlayers[i];
-    if (!isObj(p)) return Result.fail(`at ["data"]["players"][${i}]`);
-    const id = p["puuid"];
-    if (typeof id !== "string" || id.toLowerCase() !== target) continue;
-    const name = p["name"];
-    const tag = p["tag"];
-    if (isValidRiotId(typeof name === "string" ? name : null, typeof tag === "string" ? tag : null)) {
-      return Result.succeed({ name: name as string, tag: tag as string });
-    }
-    return Result.succeed(null);
-  }
-  return Result.succeed(null);
-};
-
 const validateMatchList = (raw: unknown): Result.Result<Array<MatchSummary>, string> => {
   if (!Array.isArray(raw)) return Result.fail('at ["data"]');
   const out: Array<MatchSummary> = [];
@@ -587,8 +529,6 @@ const decodeMmrOuter = using(MmrBody, (b) => b);
 const decodeStoredHistoryOuter = using(StoredHistoryBody, (b) => b.data);
 const decodeHistoryOuter = using(HistoryBody, (b) => b.data.history);
 const decodeMatchesOuter = using(MatchListBody, (b) => b.data);
-const decodeStoredMatchesListOuter = using(StoredMatchesListOuter, (b) => b);
-const decodeMatchIdentityOuter = using(MatchIdentityOuter, (b) => b.data.players);
 const decodeMatchOuter = using(MatchBody, (b) => b);
 const decodeLeaderboardOuter = using(LeaderboardBody, (b) => b);
 
@@ -628,10 +568,6 @@ export const decodeResource = (resource: Resource, body: unknown): Result.Result
       return Result.flatMap(decodeHistoryOuter(body), (raw) => validateHistoryEntries(raw, '["data"]["history"]'));
     case "matches":
       return Result.flatMap(decodeMatchesOuter(body), validateMatchList);
-    case "storedMatchesList":
-      return Result.flatMap(decodeStoredMatchesListOuter(body), validateStoredMatchesList);
-    case "matchIdentity":
-      return Result.flatMap(decodeMatchIdentityOuter(body), (raw) => extractMatchIdentity(raw, resource.puuid));
     case "match":
       return Result.flatMap(decodeMatchOuter(body), detail);
     case "leaderboard":

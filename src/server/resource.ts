@@ -25,8 +25,6 @@ export type Resource =
       readonly page?: number;
     }
   | { readonly kind: "match"; readonly region: Region; readonly matchId: string }
-  | { readonly kind: "storedMatchesList"; readonly region: Region; readonly puuid: string; readonly page?: number }
-  | { readonly kind: "matchIdentity"; readonly region: Region; readonly matchId: string; readonly puuid: string }
   | {
       readonly kind: "leaderboard";
       readonly region: Region;
@@ -65,10 +63,6 @@ export const cacheKey = (resource: Resource): string => {
       return `account/v2/${resource.puuid}`;
     case "match":
       return `match/v3/${resource.region}/${resource.matchId.toLowerCase()}`;
-    case "storedMatchesList":
-      return `storedList/v3/${resource.region}/${resource.puuid.toLowerCase()}/${resource.page ?? 1}`;
-    case "matchIdentity":
-      return `matchId/v1/${resource.region}/${resource.matchId.toLowerCase()}/${resource.puuid.toLowerCase()}`;
     case "leaderboard":
       return `board/${resource.region}/${resource.platform}/${resource.act ?? "current"}/${resource.page}`;
     default:
@@ -106,10 +100,6 @@ export const upstreamPath = (resource: Resource): string => {
       return `/v1/by-puuid/stored-matches/${resource.region}/${resource.puuid}?mode=${resource.mode ?? "competitive"}&size=${MATCH_LIST_SIZE}${pageQuery(resource.page)}`;
     case "match":
       return `/v4/match/${resource.region}/${part(resource.matchId)}`;
-    case "storedMatchesList":
-      return `/v1/by-puuid/stored-matches/${resource.region}/${resource.puuid}?size=1500${pageQuery(resource.page)}`;
-    case "matchIdentity":
-      return `/v4/match/${resource.region}/${part(resource.matchId)}`;
     case "leaderboard":
       return `/v3/leaderboard/${resource.region}/${resource.platform}?page=${resource.page}&size=${LEADERBOARD_PAGE_SIZE}${resource.act ? `&season_id=${resource.act}` : ""}`;
   }
@@ -133,9 +123,7 @@ export const lifetime: Record<Resource["kind"], { readonly ttl: number; readonly
   storedHistory: { ttl: 5 * MINUTE, stale: DAY },
   history: { ttl: 5 * MINUTE, stale: DAY },
   matches: { ttl: 3 * MINUTE, stale: DAY },
-  storedMatchesList: { ttl: 12 * HOUR, stale: 7 * DAY },
   match: { ttl: 7 * DAY, stale: 30 * DAY },
-  matchIdentity: { ttl: 365 * DAY, stale: 365 * DAY },
   leaderboard: { ttl: 10 * MINUTE, stale: DAY },
 };
 export const finishedBoard = { ttl: 30 * DAY, stale: 60 * DAY };

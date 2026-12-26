@@ -33,9 +33,3 @@
 **Stale data**: a cached answer past its fresh period, shown because it could not be refreshed.
 
 **Upstream budget**: how many requests per minute may be sent to the data source.
-
-**Name history**: past Riot IDs observed in a player's stored matches, grouped into contiguous date-range segments.
-
-**Probe**: one match sampled near the time midpoint of an uncovered >85-day stretch (matching Riot's 90-day rename cooldown) to guarantee full Riot ID coverage before binary-searching boundaries.
-
-**Data gap**: a stretch longer than 85 days with no stored matches inside, where a Riot ID change cannot be ruled out.

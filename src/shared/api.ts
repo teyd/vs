@@ -189,52 +189,6 @@ export interface MatchSummary
 
 export type OverviewSection = "rank" | "history" | "storedHistory" | "matches";
 
-export interface NameHistorySegment {
-  readonly name: string;
-  readonly tag: string;
-  readonly from: string;
-  readonly to: string;
-  readonly matches: number;
-  readonly approx?: boolean;
-}
-
-export interface NameHistoryProgress {
-  readonly phase: "listing" | "probing" | "refining";
-  readonly pagesLoaded: number;
-  readonly pagesTotal: number;
-  readonly matchesLoaded: number;
-  readonly listCapped: boolean;
-  readonly spanFrom?: string;
-  readonly spanTo?: string;
-  readonly probesPlanned: number;
-  readonly probesDone: number;
-  readonly probeLookupsUsed: number;
-  readonly refineLookupsUsed: number;
-  readonly boundariesTotal: number;
-  readonly boundariesRefined: number;
-  readonly dataGaps: number;
-  readonly maxDataGapDays: number;
-  readonly planCapped: boolean;
-  readonly currentAction: string;
-  readonly recentChecks: ReadonlyArray<{ readonly date: string; readonly riotId: string | null }>;
-}
-
-export interface NameHistory {
-  readonly status: "checking" | "probing" | "refining" | "done" | "empty";
-  readonly segments: ReadonlyArray<NameHistorySegment>;
-  readonly checked: number;
-  readonly total: number;
-  readonly spanFrom?: string;
-  readonly spanTo?: string;
-  readonly dataGaps?: number;
-  readonly maxDataGapDays?: number;
-  readonly planCapped?: boolean;
-  readonly listCapped?: boolean;
-  readonly matchesLoaded?: number;
-  readonly progress?: NameHistoryProgress;
-  readonly updatedAt: number;
-}
-
 export interface PlayerOverview {
   readonly platform: Platform;
   readonly mode: Mode;
@@ -248,7 +202,6 @@ export interface PlayerOverview {
   readonly rank: Rank | null;
   readonly history: ReadonlyArray<RankHistoryEntry> | null;
   readonly matches: ReadonlyArray<MatchSummary> | null;
-  readonly nameHistory?: NameHistory;
   readonly unavailable: ReadonlyArray<{ readonly section: OverviewSection; readonly error: ErrorBody }>;
 }
 

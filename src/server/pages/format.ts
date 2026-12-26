@@ -17,12 +17,6 @@ export const formatDate = (value: string | number | Date): string => {
   if (Number.isNaN(date.getTime())) return "unknown";
   return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]!} ${date.getUTCFullYear()}, ${pad2(date.getUTCHours())}:${pad2(date.getUTCMinutes())} UTC`;
 };
-
-export const formatMonthYear = (value: string | number | Date): string => {
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return "unknown";
-  return `${MONTHS[date.getUTCMonth()]!} ${date.getUTCFullYear()}`;
-};
 export const formatNumber = (value: number): string => addCommas(Math.round(value));
 export const formatChange = (value: number): string => {
   if (value === 0) return "0";

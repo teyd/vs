@@ -8,9 +8,7 @@ import type { Entry, Store } from "./store.ts";
 export type GatewayError = NotFound | UpstreamBusy | UpstreamError;
 
 export interface Gateway {
-  readonly read: (resource: Resource, options?: { readonly background?: boolean }) => Promise<Read<unknown>>;
-  readonly hasFresh?: (resource: Resource) => boolean;
-  readonly backgroundReadyInMs?: () => number;
+  readonly read: (resource: Resource) => Promise<Read<unknown>>;
 }
 
 const MAX_HOT = 64;
@@ -80,12 +78,7 @@ export const createGateway = (options: {
     staleUntil?: number,
   ): Read<unknown> => readResult(JSON.parse(body) as unknown, fetchedAt, stale, freshUntil, staleUntil);
 
-  const fetchFresh = async (
-    resource: Resource,
-    key: string,
-    cached: Entry | undefined,
-    background = false,
-  ): Promise<Read<unknown>> => {
+  const fetchFresh = async (resource: Resource, key: string, cached: Entry | undefined): Promise<Read<unknown>> => {
     const started = now();
     const fallback = (error: UpstreamBusy | UpstreamError): Read<unknown> => {
       if (cached !== undefined && cached.body !== null && started < cached.staleUntil) {
@@ -98,14 +91,9 @@ export const createGateway = (options: {
 
     const cost =
       resource.kind === "mastery" || resource.kind === "accolades" || resource.kind === "premierHistory" ? 2 : 1;
-    // Background jobs yield when remaining tokens drop below 25% of capacity (7 of 30) so foreground lookups stay instant.
-    const reserve = background ? Math.max(1, Math.floor(perMinute * 0.25)) : 0;
-    const taken = take(budget, started, cost + reserve);
-    if (!taken.granted) {
-      budget = taken.budget;
-      return limited(taken.retryAfterMs);
-    }
-    budget = background ? take(budget, started, cost).budget : taken.budget;
+    const taken = take(budget, started, cost);
+    budget = taken.budget;
+    if (!taken.granted) return limited(taken.retryAfterMs);
 
     let answer: Answer;
     try {
@@ -193,20 +181,7 @@ export const createGateway = (options: {
   };
 
   return {
-    backgroundReadyInMs: () => {
-      const reserve = Math.max(1, Math.floor(perMinute * 0.25));
-      const check = take(budget, now(), 1 + reserve);
-      return check.granted ? 0 : check.retryAfterMs;
-    },
-    hasFresh: (resource) => {
-      const key = `${source.kind}:${cacheKey(resource)}`;
-      const t = now();
-      const memo = hot.get(key);
-      if (memo !== undefined && t < memo.freshUntil) return true;
-      const cached = store.get(key);
-      return cached !== undefined && t < cached.freshUntil;
-    },
-    read: async (resource, readOptions) => {
+    read: async (resource) => {
       const key = `${source.kind}:${cacheKey(resource)}`;
       const t = now();
       const memo = lruGet(hot, key);
@@ -240,7 +215,7 @@ export const createGateway = (options: {
       }
       const running = inflight.get(key);
       if (running !== undefined) return running;
-      const task = fetchFresh(resource, key, cached, readOptions?.background === true).finally(() => {
+      const task = fetchFresh(resource, key, cached).finally(() => {
         inflight.delete(key);
       });
       inflight.set(key, task);

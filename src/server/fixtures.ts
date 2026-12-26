@@ -224,21 +224,10 @@ export const sampleBody = (resource: Resource): unknown => {
       },
     };
   if (resource.kind === "leaderboard") return leaderboard(resource.page);
-  if (resource.kind === "match" || resource.kind === "matchIdentity") {
+  if (resource.kind === "match") {
     const mode = modes[Math.floor(Number(resource.matchId.slice(-12)) / 10)];
     const found = mode && games(mode).find((m) => m.metadata.match_id === resource.matchId.toLowerCase());
     return found && { data: found };
-  }
-  if (resource.kind === "storedMatchesList") {
-    if (resource.puuid.toLowerCase() !== samplePuuid(0)) return undefined;
-    const list = games("competitive");
-    return {
-      results: { total: list.length },
-      data: list.map((m) => ({
-        meta: { id: m.metadata.match_id, started_at: m.metadata.started_at },
-        stats: { puuid: samplePuuid(0), name: "", tag: "" },
-      })),
-    };
   }
   const index =
     resource.kind === "account"

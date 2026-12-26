@@ -19,9 +19,7 @@ const CACHED = [
   ["Rank", lifetime.mmr],
   ["Recent and stored ratings", lifetime.history],
   ["Stored matches per mode", lifetime.matches],
-  ["Stored match list (name history)", lifetime.storedMatchesList],
   ["Single match", lifetime.match],
-  ["Match-time player names", lifetime.matchIdentity],
   ["Current leaderboard", lifetime.leaderboard],
   ["Past leaderboard", finishedBoard],
 ] as const;
@@ -74,20 +72,7 @@ export const aboutPage = (revision = ""): Page => ({
       "Finished pages may also be cached in your browser and at Cloudflare's edge, on top of the data above. Home, About and Premier search: 1 hour, then up to 1 more day. Player, leaderboard, team and status pages: 1 minute, then 30 seconds while they are refreshed, or 5 minutes if refreshing fails. Match pages: 5 minutes, then up to 1 more hour. Stale or incomplete pages and errors are not cached.",
     ),
     h.p(
-      "A cached page can therefore still show a player's name for as long as these windows after they hide their identity. Historical Riot IDs in Name history come from past match snapshots and are kept as match-time records.",
-    ),
-    h.h2("Name history sampling"),
-    h.p(
-      "Player pages reconstruct past Riot IDs in two phases without fetching every match. First, the site loads stored-match pages (1,500 matches per page, up to 8 pages / 12,000 matches, cached 12 hours; most players fit in 1 request) and seeds any Riot IDs already present inline as free observations.",
-    ),
-    h.p(
-      "Phase 1 (coverage) uses Riot's 90-day rename cooldown: starting from the newest and oldest matches plus inline observations, the site greedily probes the match closest to the time midpoint of the largest gap over 85 days until no covered gap exceeds 85 days (roughly K = ceil(spanDays / 85) + 1 probes, capped at 40). Whenever two adjacent checked matches show the same Riot ID within 85 days, no rename can have occurred between them. Stretches over 85 days with no stored matches inside are flagged as inactive data gaps.",
-    ),
-    h.p(
-      "Phase 2 (refinement) has its own lookup budget (up to 80 match lookups): for each differing adjacent pair at indices a and b, binary search narrows the rename boundary in at most ceil(log2(b − a)) lookups. Typical cost is 1 list page + ~12–16 probes for a 700-match history, or 3 list pages + ~22–25 probes for a 3,400-match 5-year history, followed by progressive boundary refinement in the background while reserving 25% of the upstream budget for live requests.",
-    ),
-    h.p(
-      "Only names recorded in stored matches can appear. Names used before the first stored match, during inactive stretches over 85 days, or beyond the 40-probe / 12,000-match cap can be missed, and hidden or blank names are skipped.",
+      "A cached page can therefore still show a player's name for as long as these windows after they hide their identity.",
     ),
     h.h2("Visitors"),
     h.p(
