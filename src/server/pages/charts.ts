@@ -2,7 +2,7 @@ import type { MatchDetail, Rank, RankHistoryEntry } from "../../shared/api.ts";
 import type { Child, H } from "./layout.ts";
 
 type Sample = { readonly value: number | null };
-type Kind = "rating" | "rate" | "lead";
+type Kind = "rating" | "lead";
 type Label = readonly [number, string];
 const pct = (x: number) => `${x.toFixed(3)}%`;
 
@@ -13,25 +13,19 @@ export const geometry = (kind: Kind, samples: readonly Sample[]) => {
     max = Math.max(...values);
   const extent = Math.max(1, Math.abs(min), Math.abs(max));
   const unit = [1, 2, 5, 10, 20, 50, 100].find((step) => max - min <= 18 * step) ?? 200;
-  const low = kind === "rating" ? Math.floor(min / unit) * unit : kind === "rate" ? 0 : -extent;
-  const high =
-    kind === "rating" ? Math.max(low + 4 * unit, Math.ceil(max / unit) * unit) : kind === "rate" ? 100 : extent;
+  const low = kind === "rating" ? Math.floor(min / unit) * unit : -extent;
+  const high = kind === "rating" ? Math.max(low + 4 * unit, Math.ceil(max / unit) * unit) : extent;
   const top = kind === "lead" ? 10 : 8;
-  const bottom = kind === "lead" ? top + 2 * Math.min(64, extent * 16) : kind === "rating" ? 152 : 148;
+  const bottom = kind === "lead" ? top + 2 * Math.min(64, extent * 16) : 152;
   const y = (v: number) => top + ((high - v) * (bottom - top)) / (high - low);
-  const spacing =
-    kind === "rate"
-      ? 7
-      : kind === "lead"
-        ? (bottom - top) / 2 / extent
-        : (bottom - top) / Math.max(16, (high - low) / unit);
+  const spacing = kind === "lead" ? (bottom - top) / 2 / extent : (bottom - top) / Math.max(16, (high - low) / unit);
   const ticks = [high, low];
   if (kind === "rating") {
     const increment = unit * Math.ceil((high - low) / unit / 4);
     for (let v = Math.ceil(low / increment) * increment; v < high; v += increment) {
       if (y(v) - top >= 18 && bottom - y(v) >= 18) ticks.push(v);
     }
-  } else ticks.push(kind === "lead" ? 0 : 50);
+  } else ticks.push(0);
   const points = samples.map(({ value }, i) => ({
     x: (100 * (i + 0.5)) / samples.length,
     y: value === null ? null : y(value),
@@ -39,8 +33,6 @@ export const geometry = (kind: Kind, samples: readonly Sample[]) => {
   }));
   return { points, ticks: ticks.map((value) => ({ value, y: y(value) })), top, bottom, spacing };
 };
-
-export const band = (value: number) => (value < 45 ? "ring" : value < 50 ? "small" : value < 55 ? "solid" : "square");
 
 // A dashed stroke draws every column of a series in one <path> VNode instead of dozens of <line> VNodes.
 const dotSegment = (x: number, start: number, end: number, step: number, size: number, square = false): string => {
@@ -67,7 +59,6 @@ const dotPath = (h: H, d: string, step: number, size: number, color: string, squ
 interface Chart {
   kind: Kind;
   title: string;
-  caption?: string;
   samples: readonly Sample[];
   labels: readonly Label[];
   text: string;
@@ -76,7 +67,7 @@ interface Chart {
 // Include the left axis and right padding. CSS caps the viewport on narrow screens.
 export const leadWidth = (rounds: number) => 55 + 30 * rounds;
 
-const chart = (h: H, { kind, title, caption, samples, labels, text, legend }: Chart): Child => {
+const chart = (h: H, { kind, title, samples, labels, text, legend }: Chart): Child => {
   const plot = geometry(kind, samples);
   if (!plot) return false;
   const { top, bottom, ticks, points, spacing } = plot;
@@ -86,7 +77,6 @@ const chart = (h: H, { kind, title, caption, samples, labels, text, legend }: Ch
   let dB = "";
   let dC = "";
   let dD = "";
-  let dE = "";
   const circles: Child[] = [];
   const gapTexts: Child[] = [];
   const mid = (top + bottom) / 2;
@@ -109,22 +99,6 @@ const chart = (h: H, { kind, title, caption, samples, labels, text, legend }: Ch
     if (kind === "rating") {
       if (bottom - y >= spacing) dA += dotSegment(vx, y + spacing, bottom, spacing, 3);
       circles.push(circle.attrs({ cx, cy: String(y) }));
-    } else if (kind === "rate") {
-      switch (band(value)) {
-        case "ring":
-          dA += dotSegment(vx, y, bottom, 7, 5.3);
-          dB += dotSegment(vx, y, bottom, 7, 2.7);
-          break;
-        case "small":
-          dC += dotSegment(vx, y, bottom, 7, 3.4);
-          break;
-        case "solid":
-          dD += dotSegment(vx, y, bottom, 7, 5.8);
-          break;
-        case "square":
-          dE += dotSegment(vx, y, bottom, 7, 6, true);
-          break;
-      }
     } else {
       const first = Math.min(y, mid + spacing),
         last = Math.max(y, mid - spacing);
@@ -141,25 +115,16 @@ const chart = (h: H, { kind, title, caption, samples, labels, text, legend }: Ch
   const paths: Child[] =
     kind === "rating"
       ? [dotPath(h, bg, spacing, 2.4, "#333"), dotPath(h, dA, spacing, 3, "#86703d")]
-      : kind === "rate"
-        ? [
-            dotPath(h, bg, spacing, 2.4, "#333"),
-            dotPath(h, dA, 7, 5.3, "#f99"),
-            dotPath(h, dB, 7, 2.7, "Canvas"),
-            dotPath(h, dC, 7, 3.4, "#fc6"),
-            dotPath(h, dD, 7, 5.8, "currentColor"),
-            dotPath(h, dE, 7, 6, "#8d8", true),
-          ]
-        : [
-            dotPath(h, bg, spacing, 2.4, "#333"),
-            dotPath(h, dA, 7, 6, "currentColor", true),
-            dotPath(h, dB, spacing, 5.8, "#f99"),
-            dotPath(h, dC, spacing, 6.7, "LinkText"),
-            dotPath(h, dD, spacing, 3.7, "Canvas"),
-          ];
+      : [
+          dotPath(h, bg, spacing, 2.4, "#333"),
+          dotPath(h, dA, 7, 6, "currentColor", true),
+          dotPath(h, dB, spacing, 5.8, "#f99"),
+          dotPath(h, dC, spacing, 6.7, "LinkText"),
+          dotPath(h, dD, spacing, 3.7, "Canvas"),
+        ];
 
   return h.figure.children([
-    h.figcaption(caption ?? title),
+    h.figcaption(title),
     h.svg
       .attrs({
         role: "img",
@@ -174,11 +139,7 @@ const chart = (h: H, { kind, title, caption, samples, labels, text, legend }: Ch
           tickText
             .attr("y", String(y + 4))
             .children(
-              kind === "lead"
-                ? value === 0
-                  ? "tied"
-                  : `${value > 0 ? "R" : "B"} +${Math.abs(value)}`
-                : `${value}${kind === "rate" ? "%" : ""}`,
+              kind === "lead" ? (value === 0 ? "tied" : `${value > 0 ? "R" : "B"} +${Math.abs(value)}`) : String(value),
             ),
         ),
         h.svg
@@ -202,7 +163,7 @@ const chart = (h: H, { kind, title, caption, samples, labels, text, legend }: Ch
         ),
       ]),
     legend ?? false,
-    gaps && h.p.class("key").children(kind === "rating" ? ratingGap : "? No win rate"),
+    gaps && h.p.class("key").children(ratingGap),
     h.details.children([h.summary("Graph as text"), h.p(text)]),
   ]);
 };
@@ -248,37 +209,95 @@ export const ratingChart = (h: H, rows: ReadonlyArray<{ readonly rating?: RankHi
 
 type Act = Rank["seasons"][number];
 export const actRate = (s: Act) => (s.games > 0 && s.wins >= 0 && s.wins <= s.games ? (100 * s.wins) / s.games : null);
+export const band = (value: number) => (value < 45 ? "loss" : value < 50 ? "amber" : value < 55 ? "" : "win");
+
 export const actChart = (h: H, seasons: readonly Act[]) => {
-  const ordered = seasons.toReversed();
-  const name = (s: Act) => s.season;
-  if (!ordered.length) return false;
-  const samples = ordered.map((s) => ({ value: actRate(s) }));
-  const labels: Label[] = [];
-  for (const [i, s] of ordered.entries()) {
-    const episode = /^([EV]\d+) Act /.exec(s.season)?.[1];
-    if (episode && labels.at(-1)?.[1] !== episode) labels.push([(100 * (i + 0.5)) / ordered.length, episode]);
+  if (!seasons.length) return false;
+  const acts = seasons.toReversed().map((s, i) => {
+    const rate = actRate(s);
+    const value = rate === null ? null : Math.round(rate);
+    const name = s.season || "Unknown act";
+    const short = /^([EV]\d{1,2}) Act (\d)$/.exec(name);
+    const label = short ? `${short[1]}·${short[2]}` : `#${i + 1}`;
+    const text = value === null ? (s.games === 0 ? "no games" : "unavailable") : `${value}%`;
+    return { value, label, name, text, short };
+  });
+  const values = acts.flatMap(({ value }) => (value === null ? [] : [value]));
+  const low = Math.min(50, ...values),
+    high = Math.max(50, ...values);
+  const y = (v: number) => (high === low ? 48 : 12 + Math.round((72 * (high - v)) / (high - low)));
+  const baseline = y(50);
+  const strips: Child[] = [];
+  const point = h.svgText.attr("text-anchor", "middle");
+  const tick = point.attrs({ y: "111", fill: "#bbb" });
+  const guide = h.path.attrs({
+    d: `M0 ${baseline}H600`,
+    stroke: "#888",
+    "stroke-dasharray": "3 2",
+    "vector-effect": "non-scaling-stroke",
+  });
+  for (let start = 0; start < acts.length; start += 6) {
+    const labels: Child[] = [];
+    let path = "";
+    let move = true;
+    for (const [i, { value, label, text }] of acts.slice(start, start + 6).entries()) {
+      const x = pct((100 * (i + 0.5)) / 6);
+      const top = y(value ?? 50);
+      if (value !== null) path += `${move ? "M" : "L"}${100 * i + 50} ${top}`;
+      move = value === null;
+      labels.push(
+        point
+          .class(value === null ? "gap" : band(value))
+          .attrs({ x, y: String(top + 5) })
+          .children(value === null ? (text === "no games" ? "—" : "?") : text),
+        tick.attr("x", x).children(label),
+      );
+    }
+    // Stretch only the strokes; percentage positions keep the type at its natural width.
+    strips.push(
+      h.svg.attrs({ width: "100%", height: "122" }).children([
+        h.svg.attrs({ width: "100%", height: "96", viewBox: "0 0 600 96", preserveAspectRatio: "none" }).children([
+          guide,
+          path &&
+            h.path.attrs({
+              d: path,
+              stroke: "#aaa",
+              fill: "none",
+              "stroke-width": "1.5",
+              "vector-effect": "non-scaling-stroke",
+            }),
+        ]),
+        ...labels,
+      ]),
+    );
   }
-  return chart(h, {
-    kind: "rate",
-    title: "Win rate by act",
-    caption: `Win rate by act, ${name(ordered[0]!)} to ${name(ordered.at(-1)!).replaceAll(" ", "\u00a0")}`,
-    samples,
-    labels,
-    legend: h.div.children([
+  const example = acts.find((a) => a.short);
+  const description = acts.map((a) => `${a.short ? "" : a.label + " "}${a.name}: ${a.text}`).join("; ");
+  return h.figure
+    .class("trend")
+    .children([
+      h.figcaption("Win rate by act"),
+      h.div
+        .class("key")
+        .children(
+          `Dashed line at 50%.${high > low ? ` Each strip uses the same ${low}–${high}% scale.` : ""}${example ? ` ${example.label} = ${example.name}.` : ""}`,
+        ),
+      h.div
+        .class("strips")
+        .attrs({ role: "img", "aria-label": "Win rate by act", "aria-description": description })
+        .children(strips),
       h.p
         .class("key")
         .children([
-          h.span.class("loss").children("○ under 45%"),
-          h.span.class("amber").children("· 45–49%"),
-          h.span("● 50–54%"),
-          h.span.class("win").children("■ 55% and up"),
+          h.span.class("loss").children("Under 45%"),
+          h.span.class("amber").children("45–49%"),
+          h.span("50–54%"),
+          h.span.class("win").children("55% and up"),
+          acts.some((a) => a.text === "no games") && h.span("— no games"),
+          acts.some((a) => a.text === "unavailable") && h.span("? unavailable"),
         ]),
-      h.p.class("key").children("Dots are 5 points apart. Axis labels mark episodes and seasons."),
-    ]),
-    text: ordered
-      .map((s, i) => `${name(s)}: ${samples[i]!.value === null ? "no games" : `${samples[i]!.value!.toFixed(1)}%`}`)
-      .join("; "),
-  });
+      h.details.children([h.summary("Graph as text"), h.p(description)]),
+    ]);
 };
 export const leads = ({ teams, rounds }: Pick<MatchDetail, "teams" | "rounds">) => {
   const [a, b] = teams;

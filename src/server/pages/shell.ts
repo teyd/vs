@@ -49,6 +49,13 @@ figcaption{margin-bottom:.5rem}
 figure svg{display:block;box-sizing:border-box;padding:0 .25rem 0 6ch;overflow:visible;font-size:.875rem}
 .key{display:flex;flex-wrap:wrap;gap:0 1.25rem;margin:.25rem 0;font-size:.875rem}
 figure details{font-size:.875rem;color:#999}
+.trend figcaption{font-weight:bold;margin:1.75rem 0 .25rem}
+.trend div.key,.strips .gap{color:#bbb}
+.strips{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:1.5rem 1rem;margin:1rem 0}
+.strips svg{padding:0;overflow:hidden}
+.strips>svg{border-bottom:1px solid #444}
+.strips text:not([fill]){fill:currentColor;font-weight:bold;stroke:Canvas;stroke-width:5px;paint-order:stroke}
+@media(max-width:40rem){[aria-labelledby=acts] :is(th,td){padding:.25rem}}
 .amber{color:#fc6}
 .blue{color:LinkText}
 figure svg[width]:not([width="100%"]){max-width:100%;padding-inline:51px 4px}
@@ -61,7 +68,7 @@ footer{margin-top:3rem;border-top:1px solid #444}
 @media (prefers-reduced-motion:reduce){@view-transition{navigation:none}}`;
 
 /** Precomputed SHA-256 of `STYLE` (verified by test/pages.test.ts) so cold isolates skip WebCrypto on headers. */
-export const STYLE_HASH = "2q5ciNdJbKJSehy+nIwcgcF9lsF5p+VZ82gvkgKDSy4=";
+export const STYLE_HASH = "8NknM1oLEpkJqA0YrookxXJNWiUOkyyotKGCGgh461I=";
 
 export const NAV_HTML =
   '<header><a class="skip" href="#main">Skip to content</a><nav aria-label="Site"><ul>' +

@@ -470,7 +470,7 @@ describe("pages", () => {
       const ranked = yield* get(path);
       assert.isBelow(ranked.body.indexOf("</table>"), ranked.body.indexOf("<svg"));
       assert.isBelow(ranked.body.lastIndexOf("</table>"), ranked.body.lastIndexOf("<svg"));
-      assert.include(ranked.body, ">?</text>");
+      assert.include(ranked.body, ">—</text>");
       assert.include(ranked.body, "Graph as text");
       assert.include(ranked.body, "Act history");
       assert.include(ranked.body, 'aria-label="RR after each ranked match"');

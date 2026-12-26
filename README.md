@@ -4,7 +4,7 @@ Look up a Valorant player by Riot ID (`name#tag`).
 
 [Live site](https://vs.teyd.workers.dev) · [Quick start](#quick-start) · [Deploy](#deploy)
 
-- Track rank across acts with dot-matrix graphs.
+- Compare win rates across acts with labeled trend strips.
 - Browse match history by mode.
 - Open a match scoreboard or a regional leaderboard.
 - Share a player page at `/players/{puuid}`.

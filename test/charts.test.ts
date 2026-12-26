@@ -1,7 +1,9 @@
+import { Effect } from "effect";
+import { renderDocument } from "../src/server/pages/layout.ts";
 import { samplePuuid } from "../src/server/fixtures.ts";
 import { reason, roundGroups } from "../src/server/pages/rounds.ts";
 import { describe, expect, it } from "vitest";
-import { actRate, band, geometry, leadWidth, leads, ratingSamples } from "../src/server/pages/charts.ts";
+import { actChart, actRate, band, geometry, leadWidth, leads, ratingSamples } from "../src/server/pages/charts.ts";
 import { matchRows } from "../src/server/pages/player.ts";
 import { cacheKey, upstreamPath } from "../src/server/resource.ts";
 
@@ -43,7 +45,7 @@ describe("chart geometry", () => {
     expect(leadWidth(28)).toBeGreaterThan(390 - 32);
   });
   it("omits short and invalid series; keeps constant values in range", () => {
-    expect(geometry("rate", [{ value: 50 }, { value: null }, { value: 10 }])).toBeNull();
+    expect(geometry("rating", [{ value: 50 }, { value: null }, { value: 10 }])).toBeNull();
     expect(geometry("rating", [{ value: 0 }, { value: 1 }, { value: NaN }])).toBeNull();
     const plot = geometry(
       "rating",
@@ -75,9 +77,38 @@ describe("chart geometry", () => {
     ]);
     expect(values({ ...rating, rr: 76 }, promoted)).toEqual([76, null, 10]);
   });
-  it("uses unrounded rates to pick four distinct marks", () => {
-    expect([44.99, 45, 49.99, 50, 54.99, 55].map(band)).toEqual(["ring", "small", "small", "solid", "solid", "square"]);
-    expect(geometry("rate", [{ value: 44.9 }, { value: 50 }, { value: 60 }])!.points[0]!.y).toBeCloseTo(85.14);
+  it("colors the visible percentages at the legend boundaries", () => {
+    expect([44, 45, 49, 50, 54, 55].map(band)).toEqual(["loss", "amber", "amber", "", "", "win"]);
+  });
+  it("labels six acts per strip, breaking the line at unplayed acts", async () => {
+    const seasons = [0, null, 47, 50, 55, 100, 51]
+      .map((wins, i) => ({
+        season: i === 6 ? "" : `V26 Act ${i + 1}`,
+        tier,
+        rr: 0,
+        wins: wins ?? 0,
+        games: wins === null ? 0 : 100,
+      }))
+      .toReversed();
+    const html = await Effect.runPromise(
+      renderDocument({
+        status: 200,
+        title: "Acts",
+        description: "",
+        cacheControl: "",
+        body: (h) => [actChart(h, seasons)],
+      }),
+    );
+    expect(html).toContain('aria-description="V26 Act 1: 0%; V26 Act 2: no games; V26 Act 3: 47%');
+    expect(html).toContain("#7 Unknown act: 51%");
+    expect(html).toContain("<summary>Graph as text</summary>");
+    expect(html.match(/viewBox="0 0 600 96"/g)).toHaveLength(2);
+    expect(html).toContain('d="M50 84M250 50L350 48L450 44L550 12"');
+    expect(html).toMatch(
+      />0%<\/text>.*>V26·1<\/text>.*>—<\/text>.*>V26·2<\/text>.*>47%<\/text>.*>100%<\/text>.*>#7<\/text>/,
+    );
+    expect(html).toContain(".strips svg{padding:0");
+    expect(html).not.toContain(' style="');
   });
   it("distinguishes no games from zero wins", () => {
     const act = { season: "e1a2", tier, rr: 0, wins: 0, games: 0 };
