@@ -197,11 +197,35 @@ export interface NameHistorySegment {
   readonly matches: number;
 }
 
+export interface NameHistoryProgress {
+  readonly phase: "listing" | "probing" | "refining";
+  readonly pagesLoaded: number;
+  readonly pagesTotal: number;
+  readonly matchesLoaded: number;
+  readonly listCapped: boolean;
+  readonly spanFrom?: string;
+  readonly spanTo?: string;
+  readonly probesPlanned: number;
+  readonly probesDone: number;
+  readonly maxStepDays: number;
+  readonly planCapped: boolean;
+  readonly lookupsUsed: number;
+  readonly currentAction: string;
+  readonly recentChecks: ReadonlyArray<{ readonly date: string; readonly riotId: string | null }>;
+}
+
 export interface NameHistory {
   readonly status: "checking" | "partial" | "done" | "empty";
   readonly segments: ReadonlyArray<NameHistorySegment>;
   readonly checked: number;
   readonly total: number;
+  readonly spanFrom?: string;
+  readonly spanTo?: string;
+  readonly maxStepDays?: number;
+  readonly planCapped?: boolean;
+  readonly listCapped?: boolean;
+  readonly matchesLoaded?: number;
+  readonly progress?: NameHistoryProgress;
   readonly updatedAt: number;
 }
 

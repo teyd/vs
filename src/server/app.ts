@@ -241,14 +241,19 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Reso
     if (!isPuuid(puuid)) {
       return { staticReply: staticError({ _tag: "InvalidRequest", message: "invalid player ID" }) };
     }
+    const rawRegion = url.searchParams.get("region")?.toLowerCase();
+    const validRegion =
+      rawRegion && (REGIONS as ReadonlyArray<string>).includes(rawRegion)
+        ? (rawRegion as (typeof REGIONS)[number])
+        : undefined;
     const history = api.nameHistory
-      ? await api.nameHistory(puuid)
+      ? await api.nameHistory(puuid, validRegion)
       : { status: "empty" as const, segments: [], checked: 0, total: 0, updatedAt: 0 };
     const { renderNameHistoryFragment } = await import("./pages/player.ts");
     return {
       staticReply: {
         status: 200,
-        body: renderNameHistoryFragment(puuid, history),
+        body: renderNameHistoryFragment(puuid, history, validRegion),
         headers: { "x-robots-tag": "noindex" },
       },
     };

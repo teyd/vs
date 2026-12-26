@@ -1,15 +1,19 @@
 /**
  * Durable Object background coordinator for Riot ID name-history sampling.
  *
- * Runs at most ONE upstream request per alarm invocation (keeping alarm CPU <= ~4-5 ms),
- * paced dynamically from the gateway's background token share (40% reserved for foreground traffic).
+ * Runs at most ONE upstream request per alarm invocation (keeping alarm CPU <= ~4-5 ms):
+ * - Phase 1 ("listing"): fetches stored-match pages (1,000/page, up to 10 pages), 1 page per alarm.
+ * - Phase 2 ("probing"): fetches time-planned probes spaced <= 85 days apart (90-day Riot cooldown).
+ * - Phase 3 ("refining"): binary-searches differing adjacent Riot IDs within MAX_MATCH_LOOKUPS.
+ * Paced dynamically from the gateway's background token share (25% reserved for foreground traffic).
  */
 import { NotFound, type NameHistory, type Region, UpstreamBusy } from "../shared/api.ts";
 import type { Gateway } from "./gateway.ts";
 import {
-  DEFAULT_PROBES,
+  appendListPage,
   initNameJob,
   MAX_MATCH_LOOKUPS,
+  MAX_TIME_PROBES,
   type NameJobState,
   nextProbeIndex,
   recordProbe,
@@ -20,7 +24,8 @@ import type { Sql } from "./store.ts";
 
 export const NAME_JOB_PACE_MS = 500;
 const LIST_REFRESH_MS = 12 * 60 * 60_000;
-const RETRY_ERROR_MS = 60_000;
+const RETRY_ERROR_MS = 30_000;
+const ALARM_JITTER_MS = 50;
 const MAX_CACHED_PER_STEP = 6;
 const MAX_MEM_JOBS = 32;
 
@@ -34,10 +39,22 @@ interface JobRow {
 
 export interface NameJobs {
   readonly readAndSchedule: (puuid: string, region: Region) => Promise<NameHistory>;
-  readonly poll: (puuid: string) => Promise<NameHistory>;
+  readonly poll: (puuid: string, region?: Region) => Promise<NameHistory>;
   readonly runAlarm: () => Promise<boolean>;
   readonly nextAlarmAt: () => number | null;
 }
+
+/** Upgrades legacy pre-pagination job payloads cleanly by triggering a fresh list load. */
+const parseJobState = (raw: unknown): NameJobState | null => {
+  if (typeof raw !== "string") return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<NameJobState>;
+    if (typeof parsed.listDone !== "boolean" || !Array.isArray(parsed.probeIndices)) return null;
+    return parsed as NameJobState;
+  } catch {
+    return null;
+  }
+};
 
 export const createNameJobs = (options: {
   readonly sql: Sql;
@@ -52,7 +69,7 @@ export const createNameJobs = (options: {
   const { sql, gateway, scheduleAlarm, onUpdate } = options;
   const now = options.now ?? (() => Date.now());
   const paceMs = options.paceMs ?? NAME_JOB_PACE_MS;
-  const probes = options.probes ?? DEFAULT_PROBES;
+  const probes = options.probes ?? MAX_TIME_PROBES;
   const maxLookups = options.maxLookups ?? MAX_MATCH_LOOKUPS;
   const memo = new Map<string, JobRow>();
 
@@ -79,13 +96,13 @@ export const createNameJobs = (options: {
     const rows = sql.run("SELECT puuid, region, state, updated_at, next_at FROM name_jobs WHERE puuid = ?", [puuid]);
     if (rows.length === 0) return null;
     const r = rows[0]!;
-    const raw = r["state"];
+    const state = parseJobState(r["state"]);
     const row: JobRow = {
       puuid: String(r["puuid"]),
       region: String(r["region"]) as Region,
-      state: typeof raw === "string" ? (JSON.parse(raw) as NameJobState) : null,
+      state,
       updatedAt: Number(r["updated_at"]),
-      nextAt: Number(r["next_at"]),
+      nextAt: state === null && Number(r["next_at"]) === 0 ? now() + 200 : Number(r["next_at"]),
     };
     setMemo(row);
     return row;
@@ -112,14 +129,6 @@ export const createNameJobs = (options: {
     if (at !== null) await scheduleAlarm(at);
   };
 
-  const poll = async (rawPuuid: string): Promise<NameHistory> => {
-    const puuid = rawPuuid.toLowerCase();
-    const row = loadRow(puuid);
-    if (row === null) return toNameHistory(null);
-    if (row.nextAt > 0) await scheduleAlarm(Math.max(now() + 200, row.nextAt));
-    return toNameHistory(row.state);
-  };
-
   const readAndSchedule = async (rawPuuid: string, region: Region): Promise<NameHistory> => {
     const puuid = rawPuuid.toLowerCase();
     const t = now();
@@ -130,15 +139,25 @@ export const createNameJobs = (options: {
       await scheduleAlarm(row.nextAt);
       return toNameHistory(null);
     }
-    const needsRefresh = row.state !== null && row.state.done && t - row.state.listFetchedAt >= LIST_REFRESH_MS;
-    if (needsRefresh) {
-      row = { ...row, region, nextAt: t + 500 };
+    const needsRefresh = row.state === null || (row.state.done && t - row.state.listFetchedAt >= LIST_REFRESH_MS);
+    if (needsRefresh && row.nextAt === 0) {
+      row = { ...row, region, nextAt: t + 300 };
       saveRow(row);
       await scheduleAlarm(row.nextAt);
     } else if (row.nextAt > 0) {
-      // Auto-recovery if an earlier alarm chain was interrupted or delayed.
       await scheduleAlarm(Math.max(t + 200, row.nextAt));
     }
+    return toNameHistory(row.state);
+  };
+
+  const poll = async (rawPuuid: string, region?: Region): Promise<NameHistory> => {
+    const puuid = rawPuuid.toLowerCase();
+    const row = loadRow(puuid);
+    if (row === null) {
+      if (region) return readAndSchedule(puuid, region);
+      return toNameHistory(null);
+    }
+    if (row.nextAt > 0) await scheduleAlarm(Math.max(now() + 200, row.nextAt));
     return toNameHistory(row.state);
   };
 
@@ -150,37 +169,57 @@ export const createNameJobs = (options: {
     );
     if (rows.length === 0) return false;
     const r = rows[0]!;
+    const parsedState = parseJobState(r["state"]);
     const row: JobRow = {
       puuid: String(r["puuid"]),
       region: String(r["region"]) as Region,
-      state: typeof r["state"] === "string" ? (JSON.parse(r["state"]) as NameJobState) : null,
+      state: parsedState,
       updatedAt: Number(r["updated_at"]),
       nextAt: Number(r["next_at"]),
     };
-    if (row.nextAt > t) {
+    if (row.nextAt > t + ALARM_JITTER_MS) {
       await scheduleAlarm(row.nextAt);
       return false;
     }
 
     const { puuid, region } = row;
-    const needsList = row.state === null || (row.state.done && t - row.state.listFetchedAt >= LIST_REFRESH_MS);
+    const restarting = row.state !== null && row.state.done && t - row.state.listFetchedAt >= LIST_REFRESH_MS;
+    const needsListPage = row.state === null || restarting || !row.state.listDone;
 
-    if (needsList) {
-      const resource = { kind: "storedMatchesList", region, puuid } as const;
+    if (needsListPage) {
+      const baseState = restarting ? null : row.state;
+      const page = (baseState?.pagesLoaded ?? 0) + 1;
+      const resource = { kind: "storedMatchesList", region, puuid, page } as const;
       try {
         const res = await gateway.read(resource, { background: true });
-        const list = res.data as { readonly total: number; readonly matches: ReadonlyArray<StoredMatchStub> };
-        const nextState = initNameJob(list.matches, list.total, now(), { probes, maxLookups });
+        const list = res.data as {
+          readonly total: number;
+          readonly after: number;
+          readonly matches: ReadonlyArray<StoredMatchStub>;
+        };
+        const nextState = appendListPage(baseState, list.matches, list.total, list.after, now(), {
+          probes,
+          maxLookups,
+        });
         const nextAt = nextState.done ? 0 : now() + nextDelay();
         saveRow({ puuid, region, state: nextState, updatedAt: nextState.updatedAt, nextAt });
         if (nextState.done) onUpdate?.(puuid);
       } catch (error) {
         if (error instanceof NotFound) {
-          const empty = initNameJob([], 0, now(), { probes, maxLookups });
-          saveRow({ puuid, region, state: empty, updatedAt: empty.updatedAt, nextAt: 0 });
-          onUpdate?.(puuid);
+          const empty = baseState
+            ? initNameJob(baseState.matches, baseState.total, now(), {
+                probes,
+                maxLookups,
+                pagesLoaded: baseState.pagesLoaded,
+                pagesTotal: baseState.pagesLoaded,
+                listDone: true,
+              })
+            : initNameJob([], 0, now(), { probes, maxLookups, listDone: true });
+          const nextAt = empty.done ? 0 : now() + nextDelay();
+          saveRow({ puuid, region, state: empty, updatedAt: empty.updatedAt, nextAt });
+          if (empty.done) onUpdate?.(puuid);
         } else if (error instanceof UpstreamBusy) {
-          const backoff = now() + Math.max(paceMs, error.retryAfterSeconds * 1000 + 2_000);
+          const backoff = now() + Math.max(paceMs, error.retryAfterSeconds * 1000 + 1_000);
           saveRow({ ...row, nextAt: backoff });
         } else {
           saveRow({ ...row, nextAt: now() + RETRY_ERROR_MS });
@@ -215,7 +254,7 @@ export const createNameJobs = (options: {
           state = recordProbe(state, idx, null, !isCached, now());
           changed = true;
         } else if (error instanceof UpstreamBusy) {
-          const backoff = now() + Math.max(paceMs, error.retryAfterSeconds * 1000 + 2_000);
+          const backoff = now() + Math.max(paceMs, error.retryAfterSeconds * 1000 + 1_000);
           saveRow({ puuid, region, state, updatedAt: state.updatedAt, nextAt: backoff });
           await scheduleNextIfAny();
           return true;

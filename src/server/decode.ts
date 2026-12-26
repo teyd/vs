@@ -102,7 +102,7 @@ const Match = Schema.Struct({
 
 const MatchListBody = Schema.Struct({ data: Schema.Unknown });
 const StoredMatchesListOuter = Schema.Struct({
-  results: maybe(Schema.Struct({ total: maybe(N) })),
+  results: maybe(Schema.Struct({ total: maybe(N), returned: maybe(N), after: maybe(N) })),
   data: Schema.Unknown,
 });
 const MatchIdentityOuter = Schema.Struct({
@@ -371,7 +371,10 @@ const validateHistoryEntries = (raw: unknown, basePath: string): Result.Result<A
 
 const validateStoredMatchesList = (
   body: typeof StoredMatchesListOuter.Type,
-): Result.Result<{ readonly total: number; readonly matches: ReadonlyArray<StoredMatchStub> }, string> => {
+): Result.Result<
+  { readonly total: number; readonly after: number; readonly matches: ReadonlyArray<StoredMatchStub> },
+  string
+> => {
   const raw = body.data;
   if (!Array.isArray(raw)) return Result.fail('at ["data"]');
   const rows: StoredMatchStub[] = [];
@@ -391,7 +394,8 @@ const validateStoredMatchesList = (
   }
   const matches = dedupeStoredMatches(rows);
   const total = Math.max(body.results?.total ?? 0, matches.length);
-  return Result.succeed({ total, matches });
+  const after = Math.max(0, body.results?.after ?? 0);
+  return Result.succeed({ total, after, matches });
 };
 
 const extractMatchIdentity = (

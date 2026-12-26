@@ -36,4 +36,4 @@
 
 **Name history**: past Riot IDs observed in a player's stored matches, grouped into contiguous date-range segments.
 
-**Probe**: one evenly spaced match index sampled from a player's stored-match list to detect Riot ID changes before binary-searching boundaries.
+**Probe**: one time-spaced match sampled from a player's stored-match history (≤85 days apart, matching Riot's 90-day rename cooldown) to detect Riot ID changes before binary-searching boundaries.

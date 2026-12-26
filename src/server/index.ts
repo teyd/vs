@@ -1,5 +1,5 @@
 /** The Worker entry: exports the default native fetch handler and the Durable Object class. */
-import type { Query, RouteDescriptor } from "../shared/api.ts";
+import type { Query, Region, RouteDescriptor } from "../shared/api.ts";
 import { handle } from "./app.ts";
 import { createStatsApi } from "./stats-api.ts";
 import { StatsObject, type StatsObjectEnv } from "./stats-object.ts";
@@ -18,7 +18,7 @@ export default {
     const api = createStatsApi(
       (query: Query) => stub.query(query, visitor),
       (htmlKey: string, route: RouteDescriptor, query: Query) => stub.checkHtml(htmlKey, route, query, visitor),
-      (puuid: string) => stub.nameHistory(puuid),
+      (puuid: string, region?: Region) => stub.nameHistory(puuid, region),
     );
     const url = new URL(request.url, "http://valstats");
     return handle(request.method, url, api, request.headers.get("if-none-match") ?? undefined, env.VS_REVISION);

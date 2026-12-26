@@ -25,7 +25,7 @@ export type Resource =
       readonly page?: number;
     }
   | { readonly kind: "match"; readonly region: Region; readonly matchId: string }
-  | { readonly kind: "storedMatchesList"; readonly region: Region; readonly puuid: string }
+  | { readonly kind: "storedMatchesList"; readonly region: Region; readonly puuid: string; readonly page?: number }
   | { readonly kind: "matchIdentity"; readonly region: Region; readonly matchId: string; readonly puuid: string }
   | {
       readonly kind: "leaderboard";
@@ -66,7 +66,7 @@ export const cacheKey = (resource: Resource): string => {
     case "match":
       return `match/v3/${resource.region}/${resource.matchId.toLowerCase()}`;
     case "storedMatchesList":
-      return `storedList/v1/${resource.region}/${resource.puuid.toLowerCase()}`;
+      return `storedList/v2/${resource.region}/${resource.puuid.toLowerCase()}/${resource.page ?? 1}`;
     case "matchIdentity":
       return `matchId/v1/${resource.region}/${resource.matchId.toLowerCase()}/${resource.puuid.toLowerCase()}`;
     case "leaderboard":
@@ -107,7 +107,7 @@ export const upstreamPath = (resource: Resource): string => {
     case "match":
       return `/v4/match/${resource.region}/${part(resource.matchId)}`;
     case "storedMatchesList":
-      return `/v1/by-puuid/stored-matches/${resource.region}/${resource.puuid}?size=1000`;
+      return `/v1/by-puuid/stored-matches/${resource.region}/${resource.puuid}?size=1000${pageQuery(resource.page)}`;
     case "matchIdentity":
       return `/v4/match/${resource.region}/${part(resource.matchId)}`;
     case "leaderboard":

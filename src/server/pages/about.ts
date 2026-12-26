@@ -78,13 +78,13 @@ export const aboutPage = (revision = ""): Page => ({
     ),
     h.h2("Name history sampling"),
     h.p(
-      "Player pages estimate past Riot IDs without fetching every match. Given N stored matches ordered newest-first (indices 0 to N − 1) and K probes (up to 8), the site samples evenly spaced indices i = round(j × (N − 1) / (K − 1)) for j = 0 … K − 1.",
+      "Player pages reconstruct past Riot IDs without fetching every match. First, the site loads stored-match pages (1,000 matches per page, up to 10 pages / 10,000 matches, cached 12 hours). Riot enforces a 90-day cooldown between Riot ID changes, so the site plans K = ceil(spanDays / 85) + 1 probe matches spaced at most 85 days apart in match-date time (always including newest and oldest, capped at 18 probes).",
     ),
     h.p(
-      "Whenever two adjacent checked matches at indices a and b show different Riot IDs, the site binary-searches the gap between them, taking at most ceil(log2(b − a)) extra match lookups per change, capped per player so background checks do not starve live lookups.",
+      "Whenever two adjacent checked matches at indices a and b show different Riot IDs, the site binary-searches the gap between them, taking at most ceil(log2(b − a)) extra match lookups per change (up to 24 match lookups per player round). Total cost is list pages + probes + boundary lookups, paced in the background while keeping 25% of the upstream budget free for live lookups. Match-time names are immutable snapshots cached for a year.",
     ),
     h.p(
-      "Only names recorded in stored matches can appear. Short-lived names used entirely between checked matches can be missed, and hidden or blank names are skipped.",
+      "Only names present in stored matches can appear. Names used before the first stored match, during long inactive gaps, or between probes on histories exceeding the 18-probe or 10,000-match cap can be missed, and hidden or blank names are skipped.",
     ),
     h.h2("Visitors"),
     h.p(

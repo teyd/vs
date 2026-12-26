@@ -13,6 +13,7 @@ import {
   type Query,
   RateLimited,
   type Read,
+  type Region,
   type RouteDescriptor,
   type StatsError,
   type SwrOutcome,
@@ -59,13 +60,13 @@ export interface StatsApi {
     route: RouteDescriptor,
     query: Query,
   ) => Promise<Exclude<SwrOutcome, { readonly ok: false }>>;
-  readonly nameHistory?: (puuid: string) => Promise<NameHistory>;
+  readonly nameHistory?: (puuid: string, region?: Region) => Promise<NameHistory>;
 }
 
 export const createStatsApi = (
   call: (query: Query) => Promise<Outcome>,
   checkHtml?: (htmlKey: string, route: RouteDescriptor, query: Query) => Promise<SwrOutcome>,
-  nameHistory?: (puuid: string) => Promise<NameHistory>,
+  nameHistory?: (puuid: string, region?: Region) => Promise<NameHistory>,
 ): StatsApi => {
   const send = async <A>(query: Query): Promise<Read<A>> => {
     let outcome: Outcome;

@@ -249,52 +249,120 @@ const nameRange = (from: string, to: string): string => {
   return a === b ? `seen in matches in ${a}` : `seen in matches between ${a} and ${b}`;
 };
 
-export const nameHistorySection = (h: H, puuid: string, history: NameHistory): Child => {
+const spanText = (from?: string, to?: string): string => {
+  if (!from || !to) return "";
+  const a = formatMonthYear(from);
+  const b = formatMonthYear(to);
+  return a === b ? a : `${a} – ${b}`;
+};
+
+const progressView = (h: H, history: NameHistory): Child => {
+  const p = history.progress;
+  if (!p) return false;
+  const span = spanText(p.spanFrom, p.spanTo);
+  const loadedText =
+    p.phase === "listing"
+      ? p.pagesLoaded === 0
+        ? "Loading stored match list..."
+        : `Page ${p.pagesLoaded} of ${p.pagesTotal} (${formatNumber(p.matchesLoaded)} of ${formatNumber(history.total)} loaded)`
+      : `${formatNumber(p.matchesLoaded)}${p.listCapped ? ` newest of ${formatNumber(history.total)}` : ""} stored${span ? ` (${span})` : ""}`;
+  const planText =
+    p.probesPlanned > 0
+      ? p.planCapped
+        ? `${p.probesPlanned} probes (~${p.maxStepDays} days apart; gaps over 90 days may miss names)`
+        : `${p.probesPlanned} probes (${p.maxStepDays <= 85 ? "≤85" : `~${p.maxStepDays}`} days apart, 90-day rename cooldown)`
+      : "Planned once match list loads";
+  const doneText =
+    p.probesPlanned > 0
+      ? `${p.probesDone} of ${p.probesPlanned} probes done, ${p.lookupsUsed} match lookup${p.lookupsUsed === 1 ? "" : "s"} used`
+      : "Waiting for match list";
+  return h.div.children([
+    h.dl.children([
+      h.dt("Matches"),
+      h.dd(loadedText),
+      h.dt("Plan"),
+      h.dd(planText),
+      h.dt("Progress"),
+      h.dd(doneText),
+      h.dt("Current"),
+      h.dd(p.currentAction),
+    ]),
+    p.recentChecks.length > 0 &&
+      h.details.children([
+        h.summary(`Recent checks (${p.recentChecks.length})`),
+        h.ul.children(
+          p.recentChecks.map((c) =>
+            h.li.children([
+              c.date.slice(0, 10),
+              ": ",
+              c.riotId ? h.span.attr("translate", "no").children(c.riotId) : "no visible name",
+            ]),
+          ),
+        ),
+      ]),
+  ]);
+};
+
+export const nameHistorySection = (h: H, puuid: string, history: NameHistory, region?: string): Child => {
   const checked = formatNumber(history.checked);
   const total = formatNumber(history.total);
-  const caveat = "Short-lived names between checked matches can be missed.";
   const active = history.status === "checking" || history.status === "partial";
+  const pollUrl = `/players/${puuid}/names${region ? `?region=${region}` : ""}`;
+  const span = spanText(history.spanFrom, history.spanTo);
+  const stepNote = history.planCapped
+    ? `probes ~${history.maxStepDays} days apart; gaps over 90 days may miss names`
+    : "probes ≤85 days apart";
+  const capNote =
+    history.listCapped && history.matchesLoaded
+      ? ` Covered newest ${formatNumber(history.matchesLoaded)} of ${total} stored matches.`
+      : "";
+  const caveat = history.planCapped
+    ? "Names before the first stored match, in sparse gaps, or between capped probes can be missed."
+    : "Names before the first stored match or in sparse match gaps can be missed.";
   return h.section
     .attr("aria-labelledby", "names")
     .attr("data-names-state", history.status)
-    .attr("data-names-url", active ? `/players/${puuid}/names` : undefined)
+    .attr("data-names-url", active ? pollUrl : undefined)
     .children([
       h.h2.attr("id", "names").children("Name history"),
-      history.status === "checking"
-        ? h.p("Checking stored matches for past Riot IDs. This section updates on its own.")
-        : history.status === "empty"
-          ? h.p(
-              history.total === 0
-                ? "No stored matches with a visible name."
-                : `No stored matches with a visible name (${checked} of ${total} stored matches checked).`,
-            )
-          : h.div.children([
-              h.table
-                .class("wrap")
-                .children([
-                  h.thead.children(h.tr.children([h.th("Riot ID"), h.th("Checked matches")])),
-                  h.tbody.children(
-                    history.segments.map((seg) =>
-                      h.tr.children([
-                        h.td.children([riotName(h, seg.name), h.span.attr("translate", "no").children(`#${seg.tag}`)]),
-                        h.td(nameRange(seg.from, seg.to)),
-                      ]),
-                    ),
-                  ),
-                ]),
-              h.p(
-                history.status === "partial"
-                  ? `Checked ${checked} of ${total} stored matches so far. This section updates on its own. ${caveat}`
-                  : history.segments.length === 1
-                    ? `No name changes seen in ${checked} of ${total} stored matches checked. ${caveat}`
-                    : `Based on ${checked} of ${total} stored matches checked. ${caveat}`,
+      active && progressView(h, history),
+      history.status === "empty"
+        ? h.p(
+            history.total === 0
+              ? "No stored matches with a visible name."
+              : `No stored matches with a visible name (${checked} of ${total} stored matches checked).`,
+          )
+        : history.segments.length > 0 &&
+          h.table
+            .class("wrap")
+            .children([
+              h.thead.children(h.tr.children([h.th("Riot ID"), h.th("Checked matches")])),
+              h.tbody.children(
+                history.segments.map((seg) =>
+                  h.tr.children([
+                    h.td.children([riotName(h, seg.name), h.span.attr("translate", "no").children(`#${seg.tag}`)]),
+                    h.td(nameRange(seg.from, seg.to)),
+                  ]),
+                ),
               ),
             ]),
+      active
+        ? h.p(
+            history.checked > 0
+              ? `Checked ${checked} of ${total} stored matches so far. This section updates on its own.`
+              : "Checking stored matches for past Riot IDs. This section updates on its own.",
+          )
+        : history.status === "done" &&
+          h.p(
+            history.segments.length === 1
+              ? `No name changes seen in ${checked} of ${total} stored matches checked${span ? ` (${span}, ${stepNote})` : ""}.${capNote} ${caveat}`
+              : `Checked ${checked} of ${total} stored matches${span ? ` (${span}, ${stepNote})` : ""}.${capNote} ${caveat}`,
+          ),
     ]);
 };
 
-export const renderNameHistoryFragment = (puuid: string, history: NameHistory): string =>
-  Effect.runSync(renderFragment((h) => nameHistorySection(h, puuid, history)));
+export const renderNameHistoryFragment = (puuid: string, history: NameHistory, region?: string): string =>
+  Effect.runSync(renderFragment((h) => nameHistorySection(h, puuid, history, region)));
 
 export const playerPage = ({ data, meta }: Read<PlayerOverview>): Page => {
   const { account, platform } = data;
@@ -335,7 +403,7 @@ export const playerPage = ({ data, meta }: Read<PlayerOverview>): Page => {
         ),
       ...dataNotices(h, meta),
       section(h, "rank", "Rank", data.rank, (rank) => rankSection(h, rank)),
-      data.nameHistory !== undefined && nameHistorySection(h, account.puuid, data.nameHistory),
+      data.nameHistory !== undefined && nameHistorySection(h, account.puuid, data.nameHistory, region),
       matchesSection(h, region, platform, data),
       data.rank !== null &&
         h.section
