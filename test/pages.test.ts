@@ -674,6 +674,25 @@ describe("search form", () => {
         const missing404 = yield* get(missingPath, api);
         assert.strictEqual(missing404.status, 404);
         assert.strictEqual(missing404.headers.get("cache-control"), "no-store");
+
+        // 9. Burst of 3 distinct pages: processes at most ONE stage per alarm invocation and reschedules fairly without busy-looping.
+        const burstPaths = ["/status/eu", "/leaderboard/na?page=1", `/matches/eu/${sampleMatchId(0)}`];
+        for (const p of burstPaths) {
+          const r = yield* get(p, api);
+          assert.include(r.body, "Fetching data, this page refreshes itself.");
+        }
+        // 3 pages * 2 stages (fetch + render) = exactly 6 alarm invocations.
+        for (let step = 0; step < 6; step++) {
+          const ran = yield* Effect.promise(() => swr.runAlarm());
+          assert.strictEqual(ran, true);
+        }
+        // 7th alarm does nothing (no busy-loop).
+        assert.strictEqual(yield* Effect.promise(() => swr.runAlarm()), false);
+        for (const p of burstPaths) {
+          const r = yield* get(p, api);
+          assert.strictEqual(r.status, 200);
+          assert.notInclude(r.body, "Fetching data, this page refreshes itself.");
+        }
       }),
   );
 

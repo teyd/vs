@@ -12,6 +12,7 @@ import type { Sql, Store } from "./store.ts";
 
 const MAX_HOT_HTML = 32;
 const MAX_RECENT = 32;
+const MAX_PENDING_STALE = 16;
 const RECENT_TTL_MS = 15_000;
 const JOB_STALE_MS = 30_000;
 
@@ -43,7 +44,7 @@ export const createSwrCoordinator = (options: {
   readonly sql: Sql;
   readonly store: Store;
   readonly backend: SwrBackend;
-  readonly render: (route: RouteDescriptor, read: Read<unknown>) => Promise<RenderedRoute>;
+  readonly render: (route: RouteDescriptor, read: Read<unknown>) => Promise<RenderedRoute> | RenderedRoute;
   readonly scheduleAlarm: (atMs: number) => Promise<void> | void;
   readonly now?: () => number;
 }) => {
@@ -102,9 +103,10 @@ export const createSwrCoordinator = (options: {
     return { state: t < row.freshUntil ? "fresh" : "stale", page };
   };
 
-  const enqueue = async (htmlKey: string, route: RouteDescriptor, query: Query, delayMs: number) => {
+  const enqueue = async (htmlKey: string, route: RouteDescriptor, query: Query, delayMs: number, stale = false) => {
     const t = now();
     if (inQueue.has(htmlKey)) return;
+    if (stale && inQueue.size >= MAX_PENDING_STALE) return;
     const existing = sql.run("SELECT created_at FROM jobs WHERE key = ?", [htmlKey]);
     if (existing.length > 0 && t - Number(existing[0]!["created_at"]) < JOB_STALE_MS) {
       inQueue.add(htmlKey);
@@ -135,7 +137,7 @@ export const createSwrCoordinator = (options: {
     if (cached !== null) {
       if (cached.state === "fresh") return { ok: true, state: "fresh", cached: cached.page };
       // Stale-while-revalidate: serve stale HTML immediately, schedule background rebuild.
-      await enqueue(htmlKey, route, query, 50);
+      await enqueue(htmlKey, route, query, 50, true);
       return { ok: true, state: "stale", cached: cached.page };
     }
 

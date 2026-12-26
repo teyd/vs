@@ -44,6 +44,8 @@ export const consoleLeaderboardPage = (region: string): Page => {
   };
 };
 
+const ASCII = /^[\x20-\x7e]+$/;
+
 export const leaderboardPage = (
   region: string,
   platform: Platform,
@@ -110,6 +112,7 @@ export const leaderboardPage = (
         ? h.p(data.unavailable ? "No leaderboard available for this act." : "There are no players on this page.")
         : (() => {
             const tdN = h.td.class("n");
+            const aNo = h.a.attr("translate", "no");
             const bdiNo = h.bdi.attr("translate", "no");
             const trPos = h.tr.attrs({ id: "position", "aria-current": "true" });
             return table(h, {
@@ -121,9 +124,13 @@ export const leaderboardPage = (
                   h.td.children([
                     entry.player === null
                       ? "Hidden player"
-                      : h.a
-                          .attr("href", playerLink(entry.player.puuid, entry.player.name, entry.player.tag))
-                          .children([bdiNo.children(entry.player.name), `#${entry.player.tag}`]),
+                      : ASCII.test(entry.player.name)
+                        ? aNo
+                            .attr("href", playerLink(entry.player.puuid, entry.player.name, entry.player.tag))
+                            .children(`${entry.player.name}#${entry.player.tag}`)
+                        : h.a
+                            .attr("href", playerLink(entry.player.puuid, entry.player.name, entry.player.tag))
+                            .children([bdiNo.children(entry.player.name), `#${entry.player.tag}`]),
                     entry.banned && " (banned)",
                   ]),
                   h.td(tierName(entry.tierId)),

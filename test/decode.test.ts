@@ -224,4 +224,27 @@ it("validates match rounds/kills and queue maps without leaking response values"
   expect(Result.isFailure(badQ)).toBe(true);
   expect(Result.isFailure(badQ) ? badQ.failure : "").toBe('at ["data"][0]["maps"][0]["map"]["name"]');
   expect(Result.isFailure(badQ) ? badQ.failure : "").not.toContain("99999");
+
+  const hr = { kind: "storedHistory", ...player } as const;
+  const badHist = decodeResource(hr, {
+    data: [
+      { match_id: "m1", date: "2026-01-01", map: { name: "Ascent" }, tier: { id: 1, name: "Iron" }, rr: "secret-rr" },
+    ],
+  });
+  expect(Result.isFailure(badHist)).toBe(true);
+  expect(Result.isFailure(badHist) ? badHist.failure : "").toBe('at ["data"][0]["rr"]');
+  expect(Result.isFailure(badHist) ? badHist.failure : "").not.toContain("secret-rr");
+
+  const mlr = { kind: "matches", ...player } as const;
+  const badMl = decodeResource(mlr, {
+    data: [
+      {
+        meta: { id: "m1", map: { name: "Ascent" }, started_at: "2026-01-01" },
+        stats: { team: "Red", character: { name: "Jett" }, kills: "secret-k" },
+      },
+    ],
+  });
+  expect(Result.isFailure(badMl)).toBe(true);
+  expect(Result.isFailure(badMl) ? badMl.failure : "").toBe('at ["data"][0]["stats"]["kills"]');
+  expect(Result.isFailure(badMl) ? badMl.failure : "").not.toContain("secret-k");
 });

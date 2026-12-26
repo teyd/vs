@@ -5,6 +5,7 @@ import { createBackend } from "./backend.ts";
 import { createCatalog } from "./catalog.ts";
 import { createGateway } from "./gateway.ts";
 import { liveSource, sampleSource } from "./source.ts";
+import { renderRouteHtml } from "./render-route.ts";
 import { createStore, type Sql, type SqlRow } from "./store.ts";
 import { createSwrCoordinator } from "./swr.ts";
 
@@ -38,7 +39,7 @@ export class StatsObject extends DurableObject<StatsObjectEnv> {
       sql,
       store,
       backend: this.#backend,
-      render: async (route, read) => (await import("./render-route.ts")).renderRouteHtml(route, read),
+      render: renderRouteHtml,
       scheduleAlarm: async (atMs) => {
         const existing = await ctx.storage.getAlarm();
         if (existing === null || existing > atMs) await ctx.storage.setAlarm(atMs);
