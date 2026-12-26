@@ -19,7 +19,9 @@ const CACHED = [
   ["Rank", lifetime.mmr],
   ["Recent and stored ratings", lifetime.history],
   ["Stored matches per mode", lifetime.matches],
+  ["Stored match list (name history)", lifetime.storedMatchesList],
   ["Single match", lifetime.match],
+  ["Match-time player names", lifetime.matchIdentity],
   ["Current leaderboard", lifetime.leaderboard],
   ["Past leaderboard", finishedBoard],
 ] as const;
@@ -72,7 +74,17 @@ export const aboutPage = (revision = ""): Page => ({
       "Finished pages may also be cached in your browser and at Cloudflare's edge, on top of the data above. Home, About and Premier search: 1 hour, then up to 1 more day. Player, leaderboard, team and status pages: 1 minute, then 30 seconds while they are refreshed, or 5 minutes if refreshing fails. Match pages: 5 minutes, then up to 1 more hour. Stale or incomplete pages and errors are not cached.",
     ),
     h.p(
-      "A cached page can therefore still show a player's name for as long as these windows after they hide their identity.",
+      "A cached page can therefore still show a player's name for as long as these windows after they hide their identity. Historical Riot IDs in Name history come from past match snapshots and are kept as match-time records.",
+    ),
+    h.h2("Name history sampling"),
+    h.p(
+      "Player pages estimate past Riot IDs without fetching every match. Given N stored matches ordered newest-first (indices 0 to N − 1) and K probes (up to 8), the site samples evenly spaced indices i = round(j × (N − 1) / (K − 1)) for j = 0 … K − 1.",
+    ),
+    h.p(
+      "Whenever two adjacent checked matches at indices a and b show different Riot IDs, the site binary-searches the gap between them, taking at most ceil(log2(b − a)) extra match lookups per change, capped per player so background checks do not starve live lookups.",
+    ),
+    h.p(
+      "Only names recorded in stored matches can appear. Short-lived names used entirely between checked matches can be missed, and hidden or blank names are skipped.",
     ),
     h.h2("Visitors"),
     h.p(

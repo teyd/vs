@@ -213,5 +213,17 @@ export const createSwrCoordinator = (options: {
     return true;
   };
 
-  return { checkHtml, runAlarm };
+  const invalidatePlayer = (puuid: string) => {
+    const marker = `:player/${puuid.toLowerCase()}/`;
+    for (const key of hotHtml.keys()) {
+      if (key.includes(marker)) hotHtml.delete(key);
+    }
+    for (const key of recent.keys()) {
+      if (key.includes(marker)) recent.delete(key);
+    }
+    // Mark cached player HTML stale (rather than deleting) so visitors still get instant SWR HTML while rebuilding.
+    sql.run("UPDATE cache SET fresh_until = 0 WHERE key LIKE ?", [`html:%${marker}%`]);
+  };
+
+  return { checkHtml, runAlarm, invalidatePlayer };
 };

@@ -30,6 +30,7 @@ import { createCatalog } from "./catalog.ts";
 import type { Premier, Profile, ServiceStatus, Team } from "./features.ts";
 import type { Gateway } from "./gateway.ts";
 import { makeVisitorLimiter } from "./limiter.ts";
+import type { NameJobs } from "./name-jobs.ts";
 import {
   BOARD_SIZE,
   LEADERBOARD_PAGE_SIZE,
@@ -112,6 +113,7 @@ export const createBackend = (
   gateway: Gateway,
   now: () => number = () => Date.now(),
   catalog = createCatalog(undefined, undefined, now),
+  nameJobs?: NameJobs,
 ) => {
   const visitors = makeVisitorLimiter();
   const read = <A>(resource: Resource) => gateway.read(resource) as Promise<Read<A>>;
@@ -180,6 +182,7 @@ export const createBackend = (
       }
     }
     if (act && !seen.has(act)) throw new InvalidRequest({ message: "unknown act" });
+    const nameHistory = nameJobs ? await nameJobs.readAndSchedule(player.puuid, player.region) : undefined;
     const data: PlayerOverview = {
       acts,
       ...(act ? { act } : {}),
@@ -197,6 +200,7 @@ export const createBackend = (
       mode,
       history: recent || archive ? [...ratings.values()] : null,
       matches: games,
+      ...(nameHistory ? { nameHistory } : {}),
       unavailable,
     };
     const freshUntil = minOptional(metas, "freshUntil");

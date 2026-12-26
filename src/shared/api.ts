@@ -189,6 +189,22 @@ export interface MatchSummary
 
 export type OverviewSection = "rank" | "history" | "storedHistory" | "matches";
 
+export interface NameHistorySegment {
+  readonly name: string;
+  readonly tag: string;
+  readonly from: string;
+  readonly to: string;
+  readonly matches: number;
+}
+
+export interface NameHistory {
+  readonly status: "checking" | "partial" | "done" | "empty";
+  readonly segments: ReadonlyArray<NameHistorySegment>;
+  readonly checked: number;
+  readonly total: number;
+  readonly updatedAt: number;
+}
+
 export interface PlayerOverview {
   readonly platform: Platform;
   readonly mode: Mode;
@@ -202,6 +218,7 @@ export interface PlayerOverview {
   readonly rank: Rank | null;
   readonly history: ReadonlyArray<RankHistoryEntry> | null;
   readonly matches: ReadonlyArray<MatchSummary> | null;
+  readonly nameHistory?: NameHistory;
   readonly unavailable: ReadonlyArray<{ readonly section: OverviewSection; readonly error: ErrorBody }>;
 }
 

@@ -3,6 +3,7 @@ import { actChart, actRate, ratingChart } from "./charts.ts";
 import { isPuuid as isUuid, MODES, type Mode } from "../../shared/api.ts";
 import type {
   MatchSummary,
+  NameHistory,
   OverviewSection,
   Platform,
   PlayerOverview,
@@ -12,6 +13,7 @@ import type {
 } from "../../shared/api.ts";
 import {
   formatDate,
+  formatMonthYear,
   percent,
   playerPath,
   formatChange,
@@ -240,6 +242,53 @@ const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOv
     ranked && ratingChart(h, rows),
   ]);
 };
+const nameRange = (from: string, to: string): string => {
+  const a = formatMonthYear(from);
+  const b = formatMonthYear(to);
+  return a === b ? `seen in matches in ${a}` : `seen in matches between ${a} and ${b}`;
+};
+
+const nameHistorySection = (h: H, history: NameHistory): Child => {
+  const checked = formatNumber(history.checked);
+  const total = formatNumber(history.total);
+  const caveat = "Short-lived names between checked matches can be missed.";
+  return h.section
+    .attr("aria-labelledby", "names")
+    .children([
+      h.h2.attr("id", "names").children("Name history"),
+      history.status === "checking"
+        ? h.p("Checking stored matches for past Riot IDs. Reload shortly.")
+        : history.status === "empty"
+          ? h.p(
+              history.total === 0
+                ? "No stored matches with a visible name."
+                : `No stored matches with a visible name (${checked} of ${total} stored matches checked).`,
+            )
+          : h.div.children([
+              h.table
+                .class("wrap")
+                .children([
+                  h.thead.children(h.tr.children([h.th("Riot ID"), h.th("Checked matches")])),
+                  h.tbody.children(
+                    history.segments.map((seg) =>
+                      h.tr.children([
+                        h.td.children([riotName(h, seg.name), h.span.attr("translate", "no").children(`#${seg.tag}`)]),
+                        h.td(nameRange(seg.from, seg.to)),
+                      ]),
+                    ),
+                  ),
+                ]),
+              h.p(
+                history.status === "partial"
+                  ? `Matched in ${checked} of ${total} stored matches checked so far. Name checks are still running — reload shortly. ${caveat}`
+                  : history.segments.length === 1
+                    ? `No name changes seen in ${checked} of ${total} stored matches checked. ${caveat}`
+                    : `Based on ${checked} of ${total} stored matches checked. ${caveat}`,
+              ),
+            ]),
+    ]);
+};
+
 export const playerPage = ({ data, meta }: Read<PlayerOverview>): Page => {
   const { account, platform } = data;
   const { region, platforms } = account;
@@ -277,6 +326,7 @@ export const playerPage = ({ data, meta }: Read<PlayerOverview>): Page => {
         ),
       ...dataNotices(h, meta),
       section(h, "rank", "Rank", data.rank, (rank) => rankSection(h, rank)),
+      data.nameHistory !== undefined && nameHistorySection(h, data.nameHistory),
       matchesSection(h, region, platform, data),
       data.rank !== null &&
         h.section

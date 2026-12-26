@@ -4,6 +4,7 @@ import type { Outcome, Query, RouteDescriptor, SwrOutcome } from "../shared/api.
 import { createBackend } from "./backend.ts";
 import { createCatalog } from "./catalog.ts";
 import { createGateway } from "./gateway.ts";
+import { createNameJobs, type NameJobs } from "./name-jobs.ts";
 import { liveSource, sampleSource } from "./source.ts";
 import { renderRouteHtml } from "./render-route.ts";
 import { createStore, type Sql, type SqlRow } from "./store.ts";
@@ -17,6 +18,8 @@ export interface StatsObjectEnv {
 export class StatsObject extends DurableObject<StatsObjectEnv> {
   readonly #backend: ReturnType<typeof createBackend>;
   readonly #swr: ReturnType<typeof createSwrCoordinator>;
+  readonly #nameJobs: NameJobs;
+  readonly #scheduleAlarm: (atMs: number) => Promise<void>;
 
   constructor(ctx: DurableObjectState, env: StatsObjectEnv) {
     super(ctx, env);
@@ -34,17 +37,27 @@ export class StatsObject extends DurableObject<StatsObjectEnv> {
     const source = key ? liveSource(key) : sampleSource;
     const store = createStore(sql);
     const gateway = createGateway({ source, store, perMinute });
-    this.#backend = createBackend(gateway, Date.now, createCatalog(key ? ctx.storage.kv : undefined));
+    const scheduleAlarm = async (atMs: number) => {
+      const existing = await ctx.storage.getAlarm();
+      if (existing === null || existing > atMs) await ctx.storage.setAlarm(atMs);
+    };
+    this.#scheduleAlarm = scheduleAlarm;
+    let invalidate: ((puuid: string) => void) | undefined;
+    this.#nameJobs = createNameJobs({
+      sql,
+      gateway,
+      scheduleAlarm,
+      onUpdate: (puuid) => invalidate?.(puuid),
+    });
+    this.#backend = createBackend(gateway, Date.now, createCatalog(key ? ctx.storage.kv : undefined), this.#nameJobs);
     this.#swr = createSwrCoordinator({
       sql,
       store,
       backend: this.#backend,
       render: renderRouteHtml,
-      scheduleAlarm: async (atMs) => {
-        const existing = await ctx.storage.getAlarm();
-        if (existing === null || existing > atMs) await ctx.storage.setAlarm(atMs);
-      },
+      scheduleAlarm,
     });
+    invalidate = this.#swr.invalidatePlayer;
   }
 
   query(query: Query, visitor: string): Promise<Outcome> {
@@ -56,6 +69,13 @@ export class StatsObject extends DurableObject<StatsObjectEnv> {
   }
 
   override async alarm(): Promise<void> {
-    await this.#swr.runAlarm();
+    // Foreground SWR page builds always run before background name-history sampling (at most 1 step per alarm).
+    const ranSwr = await this.#swr.runAlarm();
+    if (!ranSwr) {
+      await this.#nameJobs.runAlarm();
+      return;
+    }
+    const nextNameAt = this.#nameJobs.nextAlarmAt();
+    if (nextNameAt !== null) await this.#scheduleAlarm(nextNameAt);
   }
 }
