@@ -23,9 +23,11 @@ HENRIK_API_KEY=...
 
 `HENRIK_REQUESTS_PER_MINUTE` (default 30) should match the key's limit. See `.env.schema`.
 
-Player pages request only the selected mode. Competitive joins platform-specific `mmr-history` to up to 20 `stored-matches` by match ID. Rating entries remain visible through gaps in stored data. Other tabs skip rating history. Stored games can span platforms, omit games and lack free-for-all winners; the page flags these limits. Mode links use catalog queue IDs (`hurm` for Team Deathmatch). Act history comes from the rank response. The scoreboard aggregates enemy kills and damage from the single v4 match response.
+Player pages request only the selected mode. Competitive merges platform-specific `mmr-history` and the latest 20 `stored-mmr-history` records with up to 20 `stored-matches` by match ID. Recent ratings take priority. Unmatched games keep blank RR cells and unmatched ratings remain visible. Other tabs skip rating history. Stored games can span platforms, omit games and lack free-for-all winners; the page flags these limits. Mode links use catalog queue IDs (`hurm` for Team Deathmatch). Act history comes from the rank response. The scoreboard aggregates enemy kills and damage from the single v4 match response.
 
-HenrikDev counts the Riot requests it makes. Estimate about 8 requests for a cold competitive page (account, rank, history and stored games at about 2 each), 6 for another cold mode, and 2 for a new mode with account and rank cached. A v4 list of just five games cost about 5 by itself. When the budget is spent, a page without a stale copy answers 503 with `Retry-After`; 429 is only the per-visitor limit.
+Server-rendered SVG charts need at least three observations. Each dot column is a separate observation. Question marks indicate missing or discontinuous RR or acts without games. Expand “Graph as text” for exact RR with tiers and a text alternative to each chart. Round leads require a complete ordered sequence consistent with the final team scores. Round pins use the recorded winner and end reason. Side switches are labelled only when the winning roles confirm them.
+
+HenrikDev counts the Riot requests it makes. Estimate about 9 requests for a cold competitive page (account, rank, history and stored games at about 2 each, plus 1 observed for stored ratings), 6 for another cold mode, and 2 for a new mode with account and rank cached. A v4 list of just five games cost about 5 by itself. When the budget is spent, a page without a stale copy answers 503 with `Retry-After`; 429 is only the per-visitor limit.
 
 There is no console leaderboard, because HenrikDev answers `/leaderboard/{region}/console` with the PC ranking (seen for Europe).
 
