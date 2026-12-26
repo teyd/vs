@@ -1,15 +1,29 @@
 import { isPuuid, PLATFORMS, type Platform, type Mode } from "../../shared/api.ts";
 
-const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
-const whole = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
-const signed = new Intl.NumberFormat("en-US", { signDisplay: "exceptZero" });
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec"];
+const pad2 = (n: number) => (n < 10 ? `0${n}` : String(n));
+const addCommas = (n: number): string => {
+  const s = String(Math.abs(n));
+  if (s.length <= 3) return n < 0 ? `-${s}` : s;
+  let out = "";
+  let i = s.length % 3 || 3;
+  out = s.slice(0, i);
+  for (; i < s.length; i += 3) out += `,${s.slice(i, i + 3)}`;
+  return n < 0 ? `-${out}` : out;
+};
 
 export const formatDate = (value: string | number | Date): string => {
   const date = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(date.getTime()) ? "unknown" : `${dateTime.format(date)} UTC`;
+  if (Number.isNaN(date.getTime())) return "unknown";
+  return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]!} ${date.getUTCFullYear()}, ${pad2(date.getUTCHours())}:${pad2(date.getUTCMinutes())} UTC`;
 };
-export const formatNumber = (value: number): string => whole.format(value);
-export const formatChange = (value: number): string => signed.format(value);
+export const formatNumber = (value: number): string => addCommas(Math.round(value));
+export const formatChange = (value: number): string => {
+  if (value === 0) return "0";
+  const rounded = Math.round(value);
+  if (rounded === 0) return "0";
+  return rounded > 0 ? `+${addCommas(rounded)}` : addCommas(rounded);
+};
 export const ratio = (a: number, b: number): string => (a / Math.max(1, b)).toFixed(2);
 export const percent = (part: number, total: number): string =>
   total === 0 ? "0%" : `${Math.round((part / total) * 100)}%`;

@@ -36,15 +36,17 @@ export const createStore = (
     pruneEvery: PRUNE_EVERY,
   },
 ): Store => {
-  sql.run(
-    "CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, body TEXT, fetched_at REAL NOT NULL, fresh_until REAL NOT NULL, stale_until REAL NOT NULL) WITHOUT ROWID",
-    [],
-  );
-  sql.run("CREATE TABLE IF NOT EXISTS budget (id INTEGER PRIMARY KEY, blocked_until REAL NOT NULL)", []);
-  // Drop legacy 15k-chunk table if present to reclaim storage.
-  sql.run("DROP TABLE IF EXISTS board_chunks", []);
-  sql.run("CREATE INDEX IF NOT EXISTS cache_stale ON cache (stale_until)", []);
-  sql.run("CREATE INDEX IF NOT EXISTS cache_fetched ON cache (fetched_at DESC)", []);
+  sql.batch([
+    [
+      "CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, body TEXT, fetched_at REAL NOT NULL, fresh_until REAL NOT NULL, stale_until REAL NOT NULL) WITHOUT ROWID",
+      [],
+    ],
+    ["CREATE TABLE IF NOT EXISTS budget (id INTEGER PRIMARY KEY, blocked_until REAL NOT NULL)", []],
+    // Drop legacy 15k-chunk table if present to reclaim storage.
+    ["DROP TABLE IF EXISTS board_chunks", []],
+    ["CREATE INDEX IF NOT EXISTS cache_stale ON cache (stale_until)", []],
+    ["CREATE INDEX IF NOT EXISTS cache_fetched ON cache (fetched_at DESC)", []],
+  ]);
   let puts = 0;
 
   const prune = (now: number) => {
@@ -68,8 +70,8 @@ export const createStore = (
     },
     put: (key, entry, now) => {
       if (entry.body !== null && entry.body.length > MAX_BODY_CHARS) return false;
-      if (puts % options.pruneEvery === 0) prune(now);
       puts += 1;
+      if (puts % options.pruneEvery === 0) prune(now);
       // An empty string stands for "not found" and is stored as NULL.
       sql.run(
         "INSERT OR REPLACE INTO cache (key, body, fetched_at, fresh_until, stale_until) VALUES (?, NULLIF(?, ''), ?, ?, ?)",

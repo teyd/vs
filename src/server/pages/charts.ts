@@ -42,43 +42,25 @@ export const geometry = (kind: Kind, samples: readonly Sample[]) => {
 
 export const band = (value: number) => (value < 45 ? "ring" : value < 50 ? "small" : value < 55 ? "solid" : "square");
 
-// A dashed stroke draws a whole column with one node. Its first mark sits at the exact value.
-const dots = (
-  h: H,
-  x: string,
-  start: number,
-  end: number,
-  step: number,
-  size: number,
-  color: string,
-  square = false,
-) => {
+// A dashed stroke draws a whole column with one node. Shared stroke styles are hoisted onto one <g> per series.
+const dotLine = (h: H, x: string, start: number, end: number, step: number, size: number, square = false) => {
   const dash = square ? size : 0;
   const from = start - dash / 2;
   const last = start + Math.floor((end - start + 0.001) / step) * step;
-  return h.line.attrs({
-    x1: x,
-    x2: x,
-    y1: String(from),
-    y2: String(last + dash / 2 + 0.01),
-    stroke: color,
-    "stroke-width": String(size),
-    "stroke-linecap": square ? "butt" : "round",
-    "stroke-dasharray": `${dash} ${step - dash}`,
-  });
+  return h.line.attrs({ x1: x, x2: x, y1: String(from), y2: String(last + dash / 2 + 0.01) });
 };
 
-const rateDots = (h: H, x: string, y: number, value: number, bottom: number) => {
-  switch (band(value)) {
-    case "ring":
-      return h.g.children([dots(h, x, y, bottom, 7, 5.3, "#f99"), dots(h, x, y, bottom, 7, 2.7, "Canvas")]);
-    case "small":
-      return dots(h, x, y, bottom, 7, 3.4, "#fc6");
-    case "solid":
-      return dots(h, x, y, bottom, 7, 5.8, "currentColor");
-    case "square":
-      return dots(h, x, y, bottom, 7, 6, "#8d8", true);
-  }
+const dotGroup = (h: H, lines: Child[], step: number, size: number, color: string, square = false): Child => {
+  if (!lines.length) return false;
+  const dash = square ? size : 0;
+  return h.g
+    .attrs({
+      stroke: color,
+      "stroke-width": String(size),
+      "stroke-linecap": square ? "butt" : "round",
+      "stroke-dasharray": `${dash} ${step - dash}`,
+    })
+    .children(lines);
 };
 
 interface Chart {
@@ -98,6 +80,84 @@ const chart = (h: H, { kind, title, caption, samples, labels, text, legend }: Ch
   if (!plot) return false;
   const { top, bottom, ticks, points, spacing } = plot;
   const gaps = points.some((p) => p.value === null);
+  const bgLines: Child[] = [];
+  const gapTexts: Child[] = [];
+  const seriesA: Child[] = [];
+  const seriesB: Child[] = [];
+  const seriesC: Child[] = [];
+  const seriesD: Child[] = [];
+  const seriesE: Child[] = [];
+  const mid = (top + bottom) / 2;
+  const gapY = String(mid + 4);
+  const gapText = h.svgText.attrs({ y: gapY, "text-anchor": "middle" });
+  const tickText = h.svgText.attrs({ x: "-8", "text-anchor": "end" });
+  const labelY = String(bottom + 20);
+  const circle = h.circle.attrs({ r: "4" });
+
+  for (let i = 0; i < points.length; i++) {
+    const { x, y, value } = points[i]!;
+    const cx = pct(x);
+    if (value === null || y === null) {
+      gapTexts.push(gapText.attr("x", cx).children("?"));
+      continue;
+    }
+    const gridEnd = kind === "lead" ? bottom : y - 5;
+    if (gridEnd >= top) bgLines.push(dotLine(h, cx, top, gridEnd, spacing, 2.4));
+    if (kind === "rating") {
+      if (bottom - y >= spacing) seriesA.push(dotLine(h, cx, y + spacing, bottom, spacing, 3));
+      seriesB.push(circle.attrs({ cx, cy: String(y) }));
+    } else if (kind === "rate") {
+      switch (band(value)) {
+        case "ring":
+          seriesA.push(dotLine(h, cx, y, bottom, 7, 5.3));
+          seriesB.push(dotLine(h, cx, y, bottom, 7, 2.7));
+          break;
+        case "small":
+          seriesC.push(dotLine(h, cx, y, bottom, 7, 3.4));
+          break;
+        case "solid":
+          seriesD.push(dotLine(h, cx, y, bottom, 7, 5.8));
+          break;
+        case "square":
+          seriesE.push(dotLine(h, cx, y, bottom, 7, 6, true));
+          break;
+      }
+    } else {
+      const first = Math.min(y, mid + spacing),
+        last = Math.max(y, mid - spacing);
+      if (value === 0) seriesA.push(dotLine(h, cx, y, y, 7, 6, true));
+      else if (value > 0) seriesB.push(dotLine(h, cx, first, last, spacing, 5.8));
+      else {
+        seriesC.push(dotLine(h, cx, first, last, spacing, 6.7));
+        seriesD.push(dotLine(h, cx, first, last, spacing, 3.7));
+      }
+    }
+  }
+
+  const series: Child[] =
+    kind === "rating"
+      ? [
+          dotGroup(h, bgLines, spacing, 2.4, "#333"),
+          dotGroup(h, seriesA, spacing, 3, "#86703d"),
+          seriesB.length > 0 && h.g.attr("fill", "#fc6").children(seriesB),
+        ]
+      : kind === "rate"
+        ? [
+            dotGroup(h, bgLines, spacing, 2.4, "#333"),
+            dotGroup(h, seriesA, 7, 5.3, "#f99"),
+            dotGroup(h, seriesB, 7, 2.7, "Canvas"),
+            dotGroup(h, seriesC, 7, 3.4, "#fc6"),
+            dotGroup(h, seriesD, 7, 5.8, "currentColor"),
+            dotGroup(h, seriesE, 7, 6, "#8d8", true),
+          ]
+        : [
+            dotGroup(h, bgLines, spacing, 2.4, "#333"),
+            dotGroup(h, seriesA, 7, 6, "currentColor", true),
+            dotGroup(h, seriesB, spacing, 5.8, "#f99"),
+            dotGroup(h, seriesC, spacing, 6.7, "LinkText"),
+            dotGroup(h, seriesD, spacing, 3.7, "Canvas"),
+          ];
+
   return h.figure.children([
     h.figcaption(caption ?? title),
     h.svg
@@ -111,9 +171,8 @@ const chart = (h: H, { kind, title, caption, samples, labels, text, legend }: Ch
       })
       .children([
         ...ticks.map(({ value, y }) =>
-          h.svgText
-            .key(`tick${value}`)
-            .attrs({ x: "-8", y: String(y + 4), "text-anchor": "end" })
+          tickText
+            .attr("y", String(y + 4))
             .children(
               kind === "lead"
                 ? value === 0
@@ -122,47 +181,13 @@ const chart = (h: H, { kind, title, caption, samples, labels, text, legend }: Ch
                 : `${value}${kind === "rate" ? "%" : ""}`,
             ),
         ),
-        ...points.map(({ x, y, value }, i) => {
-          const cx = pct(x);
-          if (value === null || y === null)
-            return h.svgText
-              .key(String(i))
-              .attrs({ x: cx, y: String((top + bottom) / 2 + 4), "text-anchor": "middle" })
-              .children("?");
-          const gridEnd = kind === "lead" ? bottom : y - 5;
-          const background = gridEnd >= top && dots(h, cx, top, gridEnd, spacing, 2.4, "#333");
-          if (kind === "rating")
-            return h.g
-              .key(String(i))
-              .children([
-                background,
-                bottom - y >= spacing && dots(h, cx, y + spacing, bottom, spacing, 3, "#86703d"),
-                h.circle.attrs({ cx, cy: String(y), r: "4", fill: "#fc6" }),
-              ]);
-          if (kind === "rate") return h.g.key(String(i)).children([background, rateDots(h, cx, y, value, bottom)]);
-          const mid = (top + bottom) / 2;
-          const first = Math.min(y, mid + spacing),
-            last = Math.max(y, mid - spacing);
-          return h.g
-            .key(String(i))
-            .children([
-              background,
-              value === 0
-                ? dots(h, cx, y, y, 7, 6, "currentColor", true)
-                : value > 0
-                  ? dots(h, cx, first, last, spacing, 5.8, "#f99")
-                  : h.g.children([
-                      dots(h, cx, first, last, spacing, 6.7, "LinkText"),
-                      dots(h, cx, first, last, spacing, 3.7, "Canvas"),
-                    ]),
-            ]);
-        }),
-        ...labels.map(([x, label], i) =>
+        ...series,
+        ...gapTexts,
+        ...labels.map(([x, label]) =>
           h.svgText
-            .key(`label${i}`)
             .attrs({
               x: pct(x),
-              y: String(bottom + 20),
+              y: labelY,
               "text-anchor": x === 0 ? "start" : x === 100 ? "end" : "middle",
             })
             .children(label),

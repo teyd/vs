@@ -1,6 +1,6 @@
 /** Maps a request to a page and its response: status, cache and security headers. */
 import { Effect } from "effect";
-import { NotFound, REGIONS } from "../shared/api.ts";
+import { type CachedHtml, NotFound, type Query, type Read, REGIONS } from "../shared/api.ts";
 import { errorBody, isStatsError } from "./backend.ts";
 import { aboutPage } from "./pages/about.ts";
 import { leaderboardPath, platformOf } from "./pages/format.ts";
@@ -77,10 +77,38 @@ const decodeSegment = (segment: string): string => {
   }
 };
 
-const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Page | { readonly location: string }> => {
+type Resolved =
+  | Page
+  | { readonly location: string }
+  | { readonly cached: CachedHtml }
+  | { readonly page: Page; readonly htmlKey: string; readonly freshUntil?: number };
+
+const fetchOrCached = async <A>(
+  api: StatsApi,
+  query: Query,
+  htmlKey: string,
+  fallback: () => Promise<Read<A>>,
+  build: (read: Read<A>) => Page,
+): Promise<Resolved> => {
+  if (api.queryOrHtml) {
+    const res = await api.queryOrHtml<A>(query, htmlKey);
+    if ("cached" in res) return { cached: res.cached };
+    const page = build(res.read);
+    return {
+      page,
+      htmlKey,
+      ...(res.read.meta.freshUntil !== undefined ? { freshUntil: res.read.meta.freshUntil } : {}),
+    };
+  }
+  const read = await fallback();
+  return build(read);
+};
+
+const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Resolved> => {
   const parts = url.pathname.split("/").slice(1).map(decodeSegment);
   const [kind = "", region = "", first = ""] = parts;
   const platform = url.searchParams.get("platform") ?? "pc";
+  const rev = revision ? revision.slice(0, 12) : "";
 
   if (url.pathname === "/") return homePage();
   if (url.pathname === "/about") return aboutPage(revision);
@@ -93,31 +121,61 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Page
   }
 
   if (url.pathname === "/premier") return premierSearch(url.searchParams);
-  if (kind === "status" && parts.length === 2) return servicePage(region, await api.status(region));
+  if (kind === "status" && parts.length === 2) {
+    return fetchOrCached(
+      api,
+      { kind: "status", region },
+      `html:${rev}:status/${region}`,
+      () => api.status(region),
+      (read) => servicePage(region, read),
+    );
+  }
   if (kind === "premier" && parts.length === 4) {
     const tag = parts[3]!;
     try {
-      return premierPage(region, await api.premier({ region, name: first, tag }));
+      return await fetchOrCached(
+        api,
+        { kind: "premier", region, name: first, tag },
+        `html:${rev}:premier/${region}/${encodeURIComponent(first.toLowerCase())}/${encodeURIComponent(tag.toLowerCase())}`,
+        () => api.premier({ region, name: first, tag }),
+        (read) => premierPage(region, read),
+      );
     } catch (error) {
       if (error instanceof NotFound) return premierForm(first, tag, region, 404);
       throw error;
     }
   }
   if (kind === "players" && parts.length === 3 && (first === "mastery" || first === "accolades")) {
-    return profilePage(
-      await api.profile({ kind: first, puuid: region, ...(url.searchParams.has("platform") ? { platform } : {}) }),
+    const hasPlatform = url.searchParams.has("platform");
+    const query = { kind: first, puuid: region, ...(hasPlatform ? { platform } : {}) } as const;
+    return fetchOrCached(
+      api,
+      query,
+      `html:${rev}:profile/${first}/${region.toLowerCase()}/${hasPlatform ? platform : "default"}`,
+      () => api.profile(query),
+      (read) => profilePage(read),
     );
   }
   if (kind === "players" && parts.length === 2) {
-    const read = await api.player({
-      puuid: parts[1]!,
-      ...(url.searchParams.has("platform") ? { platform } : {}),
-      mode: url.searchParams.get("mode") ?? "competitive",
-    });
-    return playerPage(read);
+    const hasPlatform = url.searchParams.has("platform");
+    const mode = url.searchParams.get("mode") ?? "competitive";
+    const query = { kind: "player", puuid: parts[1]!, ...(hasPlatform ? { platform } : {}), mode } as const;
+    return fetchOrCached(
+      api,
+      query,
+      `html:${rev}:player/${parts[1]!.toLowerCase()}/${hasPlatform ? platform : "default"}/${mode}`,
+      () => api.player(query),
+      (read) => playerPage(read),
+    );
   }
   if (kind === "matches" && parts.length === 3) {
-    return matchPage(region, await api.match({ region, matchId: first }));
+    return fetchOrCached(
+      api,
+      { kind: "match", region, matchId: first },
+      `html:${rev}:match/${region}/${first.toLowerCase()}`,
+      () => api.match({ region, matchId: first }),
+      (read) => matchPage(region, read),
+    );
   }
   if (kind === "leaderboard" && parts.length === 2) {
     const raw = url.searchParams.get("position");
@@ -130,8 +188,14 @@ const resolve = async (url: URL, api: StatsApi, revision?: string): Promise<Page
       position === undefined
         ? Number(url.searchParams.get("page") ?? "1")
         : Math.ceil(position / LEADERBOARD_PAGE_SIZE);
-    const read = await api.leaderboard({ region, page, platform, ...(act ? { act } : {}) });
-    return leaderboardPage(region, platformOf(platform), read, act, position);
+    const query = { kind: "leaderboard", region, page, platform, ...(act ? { act } : {}) } as const;
+    return fetchOrCached(
+      api,
+      query,
+      `html:${rev}:board/${region}/${platform}/${act ?? "current"}/${page}/${position ?? ""}`,
+      () => api.leaderboard(query),
+      (read) => leaderboardPage(region, platformOf(platform), read, act, position),
+    );
   }
   return notFoundPage();
 };
@@ -145,18 +209,38 @@ interface Reply {
 }
 
 /** Cacheable 200s get an entity tag and answer a matching `If-None-Match` with 304. */
-const send = async ({ status, contentType, body, headers, etag: precomputed }: Reply, ifNoneMatch?: string) => {
+const send = async (
+  { status, contentType, body, headers, etag: precomputed }: Reply,
+  ifNoneMatch?: string,
+  onCache?: (etag: string) => void,
+) => {
   const sec = await getSecurityHeaders();
   const all: Record<string, string> = { ...sec, ...headers, "content-type": contentType };
   if (status !== 200 || headers["cache-control"] === NO_STORE) {
     return new Response(body, { status, headers: all });
   }
   const etag = await (precomputed ?? entityTag(body));
+  onCache?.(etag);
   if (ifNoneMatch !== undefined && matchesTag(ifNoneMatch, etag)) {
     delete all["content-type"];
     return new Response(null, { status: 304, headers: { ...all, etag } });
   }
   return new Response(body, { status, headers: { ...all, etag } });
+};
+
+const sendCached = async (cached: CachedHtml, extra: Readonly<Record<string, string>>, ifNoneMatch?: string) => {
+  const sec = await getSecurityHeaders();
+  const all: Record<string, string> = {
+    ...sec,
+    ...extra,
+    ...cached.headers,
+    "cache-control": cached.cacheControl,
+    etag: cached.etag,
+  };
+  if (ifNoneMatch !== undefined && matchesTag(ifNoneMatch, cached.etag)) {
+    return new Response(null, { status: 304, headers: all });
+  }
+  return new Response(cached.html, { status: 200, headers: { ...all, "content-type": "text/html; charset=utf-8" } });
 };
 
 const render = (page: Page, extra: Readonly<Record<string, string>>): Reply => ({
@@ -193,7 +277,7 @@ export const handle = async (
       ifNoneMatch,
     );
   }
-  let found: Page | { readonly location: string };
+  let found: Resolved;
   try {
     found = await resolve(url, api, revision);
   } catch (error) {
@@ -204,9 +288,30 @@ export const handle = async (
       found = crashedPage();
     }
   }
-  if (!("location" in found)) return send(render(found, extra), ifNoneMatch);
-  return new Response(null, {
-    status: 303,
-    headers: { ...(await getSecurityHeaders()), ...extra, location: found.location, "cache-control": NO_STORE },
-  });
+  if ("location" in found) {
+    return new Response(null, {
+      status: 303,
+      headers: { ...(await getSecurityHeaders()), ...extra, location: found.location, "cache-control": NO_STORE },
+    });
+  }
+  if ("cached" in found) return sendCached(found.cached, extra, ifNoneMatch);
+  const page = "page" in found ? found.page : found;
+  const reply = render(page, extra);
+  const cacheEntry =
+    "page" in found && found.freshUntil !== undefined && page.status === 200 && page.cacheControl !== NO_STORE
+      ? { htmlKey: found.htmlKey, freshUntil: found.freshUntil }
+      : undefined;
+  return send(
+    reply,
+    ifNoneMatch,
+    cacheEntry
+      ? (etag) => {
+          api.putHtml?.(
+            cacheEntry.htmlKey,
+            { html: reply.body, etag, cacheControl: page.cacheControl, headers: page.headers ?? {} },
+            cacheEntry.freshUntil,
+          );
+        }
+      : undefined,
+  );
 };

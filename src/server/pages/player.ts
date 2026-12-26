@@ -47,6 +47,7 @@ export const actTotal = (seasons: Rank["seasons"]) => {
 const acts = (h: H, rank: Rank) => {
   const seasons = rank.seasons.toSorted((a, b) => order.compare(b.season, a.season));
   const total = actTotal(seasons);
+  const tdN = h.td.class("n");
   return seasons.length === 0
     ? h.p("No acts recorded.")
     : h.div.children([
@@ -55,15 +56,13 @@ const acts = (h: H, rank: Rank) => {
           label: "Act history",
           columns: [["Act"], ["Rank"], ["Wins", "n"], ["Games", "n"], ["Win %", "n"]],
           rows: seasons.map((s) =>
-            h.tr
-              .key(s.season)
-              .children([
-                h.td(actName(s.season).replace("Episode ", "E").replace(", Act ", " Act ")),
-                h.td(s.tier.id < 3 ? "Unranked" : s.tier.name),
-                h.td.class("n").children(String(s.wins)),
-                h.td.class("n").children(String(s.games)),
-                h.td.class("n").children(actRate(s) !== null ? percent(s.wins, s.games) : "—"),
-              ]),
+            h.tr.children([
+              h.td(actName(s.season).replace("Episode ", "E").replace(", Act ", " Act ")),
+              h.td(s.tier.id < 3 ? "Unranked" : s.tier.name),
+              tdN.children(String(s.wins)),
+              tdN.children(String(s.games)),
+              tdN.children(actRate(s) !== null ? percent(s.wins, s.games) : "—"),
+            ]),
           ),
         }),
         actChart(h, seasons),
@@ -109,7 +108,7 @@ const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOv
   const links = (list: Mode[]) =>
     h.ul.children(
       list.map((id) =>
-        h.li.key(id).children(
+        h.li.children(
           h.a
             .attr("href", playerPath(account.puuid, platform, id))
             .attr("aria-current", mode === id ? "page" : "false")
@@ -120,6 +119,7 @@ const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOv
   const more = modes.slice(7);
   const details = more.includes(mode) ? h.details.attr("open", "") : h.details;
   const gaps = rows.some((row) => !row.match);
+  const tdN = h.td.class("n");
   return h.section.attr("aria-labelledby", "matches").children([
     h.h2.attr("id", "matches").children("Match history"),
     h.nav
@@ -129,7 +129,6 @@ const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOv
       .filter((e) => e.section !== "rank")
       .map((e) =>
         h.p
-          .key(e.section)
           .class("notice")
           .children(
             `${e.section === "matches" ? "Match stats" : e.section === "history" ? "Rating" : "Stored rating"}: ${sectionMessage(e.error)}`,
@@ -161,18 +160,16 @@ const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOv
             ["Date"],
           ],
           rows: rows.map(({ matchId: id, date, map, match, rating }) => {
-            return h.tr
-              .key(id)
-              .children([
-                h.td.children(h.a.attr("href", matchPath(region, id)).children(map)),
-                !ffa && result(h, match),
-                ranked && h.td.class("n").children(rating ? change(h, rating.rrChange) : ""),
-                ranked && h.td.class("n").children(String(rating?.rr ?? "")),
-                h.td(match?.agent || "—"),
-                h.td.class("n").children(match ? `${match.kills}/${match.deaths}/${match.assists}` : "—"),
-                ranked && h.td(rating?.tier.name ?? "—"),
-                h.td.children(time(h, date)),
-              ]);
+            return h.tr.children([
+              h.td.children(h.a.attr("href", matchPath(region, id)).children(map)),
+              !ffa && result(h, match),
+              ranked && tdN.children(rating ? change(h, rating.rrChange) : ""),
+              ranked && tdN.children(String(rating?.rr ?? "")),
+              h.td(match?.agent || "—"),
+              tdN.children(match ? `${match.kills}/${match.deaths}/${match.assists}` : "—"),
+              ranked && h.td(rating?.tier.name ?? "—"),
+              h.td.children(time(h, date)),
+            ]);
           }),
         }),
     ranked && ratingChart(h, rows),

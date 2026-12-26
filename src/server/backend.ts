@@ -65,11 +65,24 @@ const platformOf = (value = "pc"): Platform => {
   throw new InvalidRequest({ message: "unknown platform" });
 };
 
-const combined = (a: Read<unknown>, b: Read<unknown>) => ({
-  source: a.meta.source,
-  stale: a.meta.stale || b.meta.stale,
-  fetchedAt: Math.min(a.meta.fetchedAt, b.meta.fetchedAt),
-});
+const minFresh = (metas: ReadonlyArray<{ readonly freshUntil?: number }>): number | undefined => {
+  let min: number | undefined;
+  for (const m of metas) {
+    if (m.freshUntil === undefined) return undefined;
+    if (min === undefined || m.freshUntil < min) min = m.freshUntil;
+  }
+  return min;
+};
+
+const combined = (a: Read<unknown>, b: Read<unknown>) => {
+  const freshUntil = minFresh([a.meta, b.meta]);
+  return {
+    source: a.meta.source,
+    stale: a.meta.stale || b.meta.stale,
+    fetchedAt: Math.min(a.meta.fetchedAt, b.meta.fetchedAt),
+    ...(freshUntil !== undefined ? { freshUntil } : {}),
+  };
+};
 
 type Settled<A> = { readonly ok: true; readonly value: A } | { readonly ok: false; readonly error: StatsError };
 
@@ -140,12 +153,14 @@ export const createBackend = (gateway: Gateway, now: () => number = () => Date.n
       matches: section("matches", matches),
       unavailable,
     };
+    const freshUntil = minFresh(metas);
     return {
       data,
       meta: {
         source: account.meta.source,
         fetchedAt: Math.min(...metas.map((m) => m.fetchedAt)),
         stale: metas.some((m) => m.stale),
+        ...(freshUntil !== undefined ? { freshUntil } : {}),
       },
     };
   };
@@ -224,6 +239,7 @@ export const createBackend = (gateway: Gateway, now: () => number = () => Date.n
   };
 
   return {
+    checkVisitor: (visitor: string): number => visitors.hit(visitor, now()),
     /** Never throws: errors cross the RPC boundary as data. `visitor` is only held in memory. */
     query: async (query: Query, visitor: string): Promise<Outcome> => {
       try {

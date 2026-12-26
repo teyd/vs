@@ -25,8 +25,10 @@ export const table = (
     readonly columns: ReadonlyArray<readonly [string, "n"?]>;
     readonly rows: ReadonlyArray<Child>;
   },
-) =>
-  h.div
+) => {
+  const thCol = h.th.attr("scope", "col");
+  const thColN = thCol.class("n");
+  return h.div
     .class("scroll")
     .attr("role", "region")
     .attr("aria-label", options.label)
@@ -34,19 +36,12 @@ export const table = (
     .children(
       h.table.children([
         h.thead.children(
-          h.tr.children(
-            options.columns.map(([title, kind]) =>
-              h.th
-                .key(title)
-                .attr("scope", "col")
-                .class(kind ?? "")
-                .children(title),
-            ),
-          ),
+          h.tr.children(options.columns.map(([title, kind]) => (kind === "n" ? thColN : thCol).children(title))),
         ),
         h.tbody.children(options.rows),
       ]),
     );
+};
 
 /** A player-chosen string: never translated, and isolated so it cannot reorder the text around it. */
 export const riotName = (h: H, name: string) => h.bdi.attr("translate", "no").children(name);
@@ -62,7 +57,7 @@ export const switcher = <A extends string>(
   h.nav.attr("aria-label", label).children(
     h.ul.children(
       values.map((value) =>
-        h.li.key(value).children(
+        h.li.children(
           h.a
             .attr("href", href(value))
             .attr("aria-current", value === current ? "page" : undefined)

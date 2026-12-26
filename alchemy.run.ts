@@ -38,6 +38,12 @@ export default Alchemy.Stack(
       dev: { port: 8787 },
       // Workers Cache answers from the edge without running the Worker, so hits skip the visitor limiter.
       cache: { enabled: true, crossVersionCache: false },
+      build: {
+        input: {
+          transform: { define: { "process.env.NODE_ENV": '"production"' } },
+          resolve: { conditionNames: ["production", "workerd", "worker", "browser", "import", "default"] },
+        },
+      },
       env: {
         VS_REVISION: revision(),
         HENRIK_REQUESTS_PER_MINUTE: process.env["HENRIK_REQUESTS_PER_MINUTE"] ?? "30",

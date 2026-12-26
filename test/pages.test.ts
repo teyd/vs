@@ -579,4 +579,67 @@ describe("search form", () => {
       assert.strictEqual((yield* get("/search?name=SampleFox&tag=DEMO&region=eu")).status, 400);
     }),
   );
+
+  it.effect("caches rendered HTML per canonical key, preserves 304 ETag and never caches no-store pages", () =>
+    Effect.gen(function* () {
+      const store = createStore(createSqlite());
+      const gateway = createGateway({ source: sampleSource, store, perMinute: 1000 });
+      const backend = createBackend(gateway);
+      const htmlCache = new Map<string, { page: import("../src/shared/api.ts").CachedHtml; freshUntil: number }>();
+      let dataCalls = 0;
+      const api = createStatsApi((query) => backend.query(query, "v1"), {
+        queryOrHtml: async (query, htmlKey) => {
+          const hit = htmlCache.get(htmlKey);
+          if (hit && Date.now() < hit.freshUntil) return { ok: true, cached: hit.page };
+          dataCalls++;
+          return backend.query(query, "v1");
+        },
+        putHtml: (htmlKey, page, freshUntil) => {
+          htmlCache.set(htmlKey, { page, freshUntil });
+        },
+      });
+      const first = yield* get(fox, api);
+      assert.strictEqual(first.status, 200);
+      assert.strictEqual(dataCalls, 1);
+      // Edge-miss query param (?cb=1) hits cached HTML without re-querying data.
+      const second = yield* get(`${fox}?cb=1`, api);
+      assert.strictEqual(second.body, first.body);
+      assert.strictEqual(second.headers.get("etag"), first.headers.get("etag"));
+      assert.strictEqual(dataCalls, 1);
+      // 304 works from cached HTML.
+      const notModified = yield* get(`${fox}?cb=2`, api, "GET", first.headers.get("etag") ?? undefined);
+      assert.strictEqual(notModified.status, 304);
+      assert.strictEqual(dataCalls, 1);
+      // Mode/platform variants use distinct keys.
+      const unrated = yield* get(`${fox}?mode=unrated`, api);
+      assert.notStrictEqual(unrated.body, first.body);
+      assert.strictEqual(dataCalls, 2);
+      // Stale (no-store) pages are never cached.
+      let cachedStale = false;
+      const staleApi = createStatsApi(
+        async () => ({
+          ok: true,
+          value: {
+            data: { reports: null, queues: null },
+            meta: { source: "live", fetchedAt: 0, stale: true, freshUntil: Date.now() + 60_000 },
+          },
+        }),
+        {
+          queryOrHtml: async () => ({
+            ok: true,
+            value: {
+              data: { reports: null, queues: null },
+              meta: { source: "live", fetchedAt: 0, stale: true, freshUntil: Date.now() + 60_000 },
+            },
+          }),
+          putHtml: () => {
+            cachedStale = true;
+          },
+        },
+      );
+      const staleRes = yield* get("/status/eu", staleApi);
+      assert.strictEqual(staleRes.headers.get("cache-control"), "no-store");
+      assert.strictEqual(cachedStale, false);
+    }),
+  );
 });

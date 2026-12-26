@@ -4,7 +4,7 @@ import { type LeaderboardPage, type Platform, PLATFORMS, type Read, REGIONS } fr
 import { MAX_LEADERBOARD_PAGE } from "../backend.ts";
 import { formatNumber, leaderboardPath, PLATFORM_NAMES, playerLink, REGION_NAMES, tierName } from "./format.ts";
 import { CACHE_STATIC, type H, NO_STORE, type Page, CACHE_LIVE } from "./layout.ts";
-import { switcher, dataNotices, riotName, table, time } from "./parts.ts";
+import { switcher, dataNotices, table, time } from "./parts.ts";
 
 const switchers = (h: H, region: string, platform: Platform, act?: string) => [
   switcher(
@@ -74,7 +74,6 @@ export const leaderboardPage = (
               h.option.attr("value", "").children("Current"),
               ...finishedActs().map(({ label, id }) =>
                 h.option
-                  .key(id)
                   .attr("value", id)
                   .attr("selected", id === act ? "" : undefined)
                   .children(label),
@@ -109,30 +108,31 @@ export const leaderboardPage = (
       h.p.children([`${formatNumber(data.total)} players. Updated `, time(h, data.updatedAt), "."]),
       data.entries.length === 0
         ? h.p("There are no players on this page.")
-        : table(h, {
-            label: `${name} leaderboard`,
-            columns: [["#", "n"], ["Player"], ["Rank"], ["RR", "n"], ["Wins", "n"]],
-            rows: data.entries.map((entry) =>
-              h.tr
-                .key(String(entry.rank))
-                .attr("id", entry.rank === position ? "position" : undefined)
-                .attr("aria-current", entry.rank === position ? "true" : undefined)
-                .children([
-                  h.td.class("n").children(String(entry.rank)),
+        : (() => {
+            const tdN = h.td.class("n");
+            const bdiNo = h.bdi.attr("translate", "no");
+            const trPos = h.tr.attrs({ id: "position", "aria-current": "true" });
+            return table(h, {
+              label: `${name} leaderboard`,
+              columns: [["#", "n"], ["Player"], ["Rank"], ["RR", "n"], ["Wins", "n"]],
+              rows: data.entries.map((entry) =>
+                (entry.rank === position ? trPos : h.tr).children([
+                  tdN.children(String(entry.rank)),
                   h.td.children([
                     entry.player === null
                       ? "Hidden player"
                       : h.a
                           .attr("href", playerLink(entry.player.puuid, entry.player.name, entry.player.tag))
-                          .children([riotName(h, entry.player.name), `#${entry.player.tag}`]),
+                          .children([bdiNo.children(entry.player.name), `#${entry.player.tag}`]),
                     entry.banned && " (banned)",
                   ]),
                   h.td(tierName(entry.tierId)),
-                  h.td.class("n").children(formatNumber(entry.rr)),
-                  h.td.class("n").children(formatNumber(entry.wins)),
+                  tdN.children(formatNumber(entry.rr)),
+                  tdN.children(formatNumber(entry.wins)),
                 ]),
-            ),
-          }),
+              ),
+            });
+          })(),
       h.nav.attr("aria-label", "Pages").children(
         h.p.class("links").children([
           data.page > 1 &&

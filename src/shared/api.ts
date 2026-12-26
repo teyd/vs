@@ -64,6 +64,8 @@ export interface Meta {
   readonly fetchedAt: number;
   /** True when past its TTL because the upstream budget was spent or the upstream failed. */
   readonly stale: boolean;
+  /** Epoch milliseconds until which all data in this response remains fresh. */
+  readonly freshUntil?: number;
 }
 
 export interface Read<A> {
@@ -232,6 +234,15 @@ export type Query =
       readonly platform?: string;
     };
 
+export interface CachedHtml {
+  readonly html: string;
+  readonly etag: string;
+  readonly cacheControl: string;
+  readonly headers: Readonly<Record<string, string>>;
+}
+
 export type Outcome<A = unknown> =
   | { readonly ok: true; readonly value: Read<A> }
   | { readonly ok: false; readonly error: ErrorBody };
+
+export type PageOutcome<A = unknown> = Outcome<A> | { readonly ok: true; readonly cached: CachedHtml };

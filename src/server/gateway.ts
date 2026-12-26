@@ -49,13 +49,13 @@ export const createGateway = (options: {
   // Bounded in-memory LRU for fresh decoded entries (<2 MB total).
   const hot = new Map<string, HotEntry>();
 
-  const readResult = (data: unknown, fetchedAt: number, stale: boolean): Read<unknown> => ({
+  const readResult = (data: unknown, fetchedAt: number, stale: boolean, freshUntil?: number): Read<unknown> => ({
     data,
-    meta: { source: source.kind, fetchedAt, stale } satisfies Meta,
+    meta: { source: source.kind, fetchedAt, stale, ...(freshUntil !== undefined ? { freshUntil } : {}) } satisfies Meta,
   });
 
-  const served = (body: string, fetchedAt: number, stale: boolean): Read<unknown> =>
-    readResult(JSON.parse(body) as unknown, fetchedAt, stale);
+  const served = (body: string, fetchedAt: number, stale: boolean, freshUntil?: number): Read<unknown> =>
+    readResult(JSON.parse(body) as unknown, fetchedAt, stale, freshUntil);
 
   const fetchFresh = async (resource: Resource, key: string, cached: Entry | undefined): Promise<Read<unknown>> => {
     const started = now();
@@ -131,7 +131,7 @@ export const createGateway = (options: {
         MAX_HOT,
       );
     }
-    return readResult(value, arrived, false);
+    return readResult(value, arrived, false, entry.freshUntil);
   };
 
   return {
@@ -142,7 +142,7 @@ export const createGateway = (options: {
       if (memo !== undefined) {
         if (t < memo.freshUntil) {
           if (memo.notFound) throw new NotFound();
-          return readResult(memo.data, memo.fetchedAt, false);
+          return readResult(memo.data, memo.fetchedAt, false, memo.freshUntil);
         }
         hot.delete(key);
       }
@@ -159,7 +159,7 @@ export const createGateway = (options: {
           { notFound: false, data, fetchedAt: cached.fetchedAt, freshUntil: cached.freshUntil },
           MAX_HOT,
         );
-        return readResult(data, cached.fetchedAt, false);
+        return readResult(data, cached.fetchedAt, false, cached.freshUntil);
       }
       const running = inflight.get(key);
       if (running !== undefined) return running;
