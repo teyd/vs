@@ -96,15 +96,21 @@ export const createNameJobs = (options: {
     const rows = sql.run("SELECT puuid, region, state, updated_at, next_at FROM name_jobs WHERE puuid = ?", [puuid]);
     if (rows.length === 0) return null;
     const r = rows[0]!;
-    const state = parseJobState(r["state"]);
+    const rawState = r["state"];
+    const state = parseJobState(rawState);
+    const rawNextAt = Number(r["next_at"]);
+    const isLegacyOrStuck =
+      state === null && (rawNextAt === 0 || (typeof rawState === "string" && rawState.length > 0));
+    const t = now();
     const row: JobRow = {
       puuid: String(r["puuid"]),
       region: String(r["region"]) as Region,
       state,
-      updatedAt: Number(r["updated_at"]),
-      nextAt: state === null && Number(r["next_at"]) === 0 ? now() + 200 : Number(r["next_at"]),
+      updatedAt: isLegacyOrStuck ? t : Number(r["updated_at"]),
+      nextAt: isLegacyOrStuck ? (rawNextAt > 0 ? Math.min(rawNextAt, t + 200) : t + 200) : rawNextAt,
     };
-    setMemo(row);
+    if (isLegacyOrStuck) saveRow(row);
+    else setMemo(row);
     return row;
   };
 

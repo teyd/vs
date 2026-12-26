@@ -427,4 +427,95 @@ describe("name-history sampling", () => {
     // 25% foreground reserve still lets foreground traffic succeed immediately!
     await expect(gateway.read({ kind: "status", region: "na" })).resolves.toBeDefined();
   });
+
+  it("normalizes and upgrades legacy pre-pagination name_jobs rows (done next_at=0, partial past/future) to done", async () => {
+    const legacyShape = JSON.stringify({
+      matches: [{ matchId: "legacy-0", startedAt: "2026-01-01T00:00:00Z" }],
+      total: 1,
+      listFetchedAt: 1000,
+      observations: { "0": { state: "known", name: "OldLegacy", tag: "DEMO" } },
+      lookupsUsed: 1,
+      maxLookups: 14,
+      probeCount: 8,
+      done: true,
+      updatedAt: 1000,
+    });
+
+    for (const [label, initialNextAt] of [
+      ["done next_at=0", 0],
+      ["partial past", 500_000],
+      ["partial future", 2_000_000],
+    ] as const) {
+      const sql = makeSql();
+      const store = createStore(sql);
+      let clock = 1_000_000;
+      const puuid = samplePuuid(0);
+      const source: DataSource = {
+        kind: "live",
+        get: async (resource): Promise<Answer> => {
+          if (resource.kind === "storedMatchesList") {
+            return {
+              status: 200,
+              headers: {},
+              body: {
+                results: { total: 2, returned: 2, after: 0 },
+                data: [
+                  { meta: { id: "m-new", started_at: "2026-10-01T00:00:00Z" }, stats: { name: "", tag: "" } },
+                  { meta: { id: "m-old", started_at: "2025-01-01T00:00:00Z" }, stats: { name: "", tag: "" } },
+                ],
+              },
+            };
+          }
+          if (resource.kind === "matchIdentity") {
+            const name = resource.matchId === "m-new" ? "SampleFox" : "EarlyFox";
+            return { status: 200, headers: {}, body: { data: { players: [{ puuid, name, tag: "DEMO" }] } } };
+          }
+          return { status: 404, headers: {}, body: {} };
+        },
+      };
+      const gateway = createGateway({ source, store, perMinute: 30, now: () => clock });
+      let nextAlarm: number | null = null;
+      const jobs = createNameJobs({
+        sql,
+        gateway,
+        now: () => clock,
+        scheduleAlarm: (at) => {
+          nextAlarm = at;
+        },
+      });
+      // Seed legacy row directly in SQLite (simulating pre-pagination deployed DO state).
+      sql.run("INSERT INTO name_jobs (puuid, region, state, updated_at, next_at) VALUES (?, ?, ?, ?, ?)", [
+        puuid,
+        "eu",
+        legacyShape,
+        1000,
+        initialNextAt,
+      ]);
+
+      // First poll/read normalizes the legacy row in SQLite (state=NULL, next_at>0) and schedules alarm.
+      const before = await jobs.poll(puuid, "eu");
+      expect(before.status, label).toBe("checking");
+      const dbRow = sql.run("SELECT state, next_at FROM name_jobs WHERE puuid = ?", [puuid])[0]!;
+      expect(dbRow["state"], label).toBeNull();
+      expect(Number(dbRow["next_at"]), label).toBeGreaterThan(0);
+      expect(nextAlarm, label).not.toBeNull();
+
+      // Alarms alone (no further requests) advance the normalized job all the way to done!
+      let steps = 0;
+      while (nextAlarm !== null && steps < 10) {
+        clock = nextAlarm;
+        nextAlarm = null;
+        const ran = await jobs.runAlarm();
+        expect(ran, label).toBe(true);
+        steps += 1;
+      }
+      const after = await jobs.poll(puuid, "eu");
+      expect(after.status, label).toBe("done");
+      expect(
+        after.segments.map((s) => s.name),
+        label,
+      ).toEqual(["SampleFox", "EarlyFox"]);
+      expect(await jobs.runAlarm(), label).toBe(false);
+    }
+  });
 });
