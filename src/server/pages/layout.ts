@@ -50,7 +50,16 @@ th,td{padding:.25rem .5rem;text-align:left;border-bottom:1px solid #444}
 .error{display:block}
 .loss{color:#f99}
 .notice{border:1px dashed #fc6;padding:.25rem .75rem}
-.rounds{columns:12rem;padding-left:3ch}
+figure{margin:1rem 0 1.25rem}
+figcaption{margin-bottom:.5rem}
+figure svg{display:block;box-sizing:border-box;padding:0 .25rem 0 6ch;overflow:visible;font-size:.875rem}
+.key{display:flex;flex-wrap:wrap;gap:0 1.25rem;margin:.25rem 0;font-size:.875rem}
+figure details{font-size:.875rem;color:#999}
+.amber{color:#fc6}
+.blue{color:LinkText}
+figure svg[width]:not([width="100%"]){max-width:100%;padding-inline:51px 4px}
+.pins{display:grid;grid-template-columns:repeat(12,minmax(0,30px));justify-content:start;text-align:center}
+.pins>div>div>div{line-height:1}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:0 1rem}
 dd{margin:0}
 footer{margin-top:3rem;border-top:1px solid #444}

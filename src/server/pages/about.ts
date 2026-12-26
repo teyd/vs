@@ -13,7 +13,7 @@ const duration = (ms: number): string => {
 const CACHED = [
   ["Account (name, tag, level, player ID)", lifetime.account],
   ["Rank", lifetime.mmr],
-  ["Rating history", lifetime.history],
+  ["Recent and stored ratings", lifetime.history],
   ["Stored matches per mode", lifetime.matches],
   ["Single match", lifetime.match],
   ["Leaderboard page", lifetime.leaderboard],

@@ -4,7 +4,7 @@ import type { Mode, Platform, Region } from "../shared/api.ts";
 export type Resource =
   | { readonly kind: "account"; readonly name: string; readonly tag: string }
   | {
-      readonly kind: "mmr" | "history" | "matches";
+      readonly kind: "mmr" | "history" | "storedHistory" | "matches";
       readonly region: Region;
       readonly platform: Platform;
       readonly name: string;
@@ -29,7 +29,7 @@ export const cacheKey = (resource: Resource): string => {
     case "account":
       return `account/${riotId(resource)}`;
     case "match":
-      return `match/v2/${resource.region}/${resource.matchId.toLowerCase()}`;
+      return `match/v3/${resource.region}/${resource.matchId.toLowerCase()}`;
     case "leaderboard":
       return `leaderboard/${resource.region}/${resource.platform}/${resource.page}`;
     default:
@@ -46,6 +46,8 @@ export const upstreamPath = (resource: Resource): string => {
       return `/v2/account/${player(resource)}`;
     case "mmr":
       return `/v3/mmr/${resource.region}/${resource.platform}/${player(resource)}`;
+    case "storedHistory":
+      return `/v2/stored-mmr-history/${resource.region}/${resource.platform}/${player(resource)}?size=${MATCH_LIST_SIZE}`;
     case "history":
       return `/v2/mmr-history/${resource.region}/${resource.platform}/${player(resource)}`;
     case "matches":
@@ -65,6 +67,7 @@ const DAY = 24 * HOUR;
 export const lifetime: Record<Resource["kind"], { readonly ttl: number; readonly stale: number }> = {
   account: { ttl: HOUR, stale: 7 * DAY },
   mmr: { ttl: 5 * MINUTE, stale: DAY },
+  storedHistory: { ttl: 5 * MINUTE, stale: DAY },
   history: { ttl: 5 * MINUTE, stale: DAY },
   matches: { ttl: 3 * MINUTE, stale: DAY },
   match: { ttl: 7 * DAY, stale: 30 * DAY },

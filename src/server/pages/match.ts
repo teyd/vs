@@ -1,3 +1,5 @@
+import { pins } from "./rounds.ts";
+import { leadChart } from "./charts.ts";
 import type { MatchDetail, MatchPlayer, Read, Team } from "../../shared/api.ts";
 import { formatNumber, percent, playerPath, ratio, REGION_NAMES } from "./format.ts";
 import { type H, NO_STORE, type Page, CACHE_MATCH } from "./layout.ts";
@@ -99,8 +101,9 @@ export const matchPage = (region: string, { data, meta }: Read<MatchDetail>): Pa
     body: (h) => [
       h.h1(heading),
       h.p.children([
-        `${data.queue}, ${REGION_NAMES[region] ?? region}, ${Math.round(data.lengthMs / 60_000)} minutes, `,
+        `${data.queue}, ${REGION_NAMES[region] ?? region}, started `,
         time(h, data.startedAt),
+        `, lasted ${Math.round(data.lengthMs / 60_000)} minutes`,
         data.completed ? "" : " (not completed)",
       ]),
       ...dataNotices(h, meta),
@@ -108,14 +111,8 @@ export const matchPage = (region: string, { data, meta }: Read<MatchDetail>): Pa
       ...(rounds > 0
         ? [
             h.p("ADR: damage per round. FB: first bloods. 2K+: rounds with at least two enemy kills."),
-            h.h2("Rounds"),
-            h.ol
-              .class("rounds")
-              .children(
-                data.rounds.map((round) =>
-                  h.li.key(String(round.number)).children(`${round.winningTeam}, ${round.result}`),
-                ),
-              ),
+            leadChart(h, data),
+            pins(h, data),
           ]
         : []),
     ],

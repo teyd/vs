@@ -67,11 +67,14 @@ export const makeBackend = Effect.gen(function* () {
       if (!isRiotName(name) || !isRiotTag(tag)) return yield* invalid("invalid Riot ID");
       const account = yield* read<Account>({ kind: "account", name, tag });
       const player = { region, platform, name, tag };
-      const [rank, history, matches] = yield* Effect.all(
+      const [rank, history, stored, matches] = yield* Effect.all(
         [
           Effect.result(read<Rank>({ kind: "mmr", ...player })),
           mode === "competitive"
             ? Effect.result(read<ReadonlyArray<RankHistoryEntry>>({ kind: "history", ...player }))
+            : Effect.succeed(null),
+          mode === "competitive"
+            ? Effect.result(read<ReadonlyArray<RankHistoryEntry>>({ kind: "storedHistory", ...player }))
             : Effect.succeed(null),
           Effect.result(read<ReadonlyArray<MatchSummary>>({ kind: "matches", ...player, mode: mode as Mode })),
         ],
@@ -87,11 +90,15 @@ export const makeBackend = Effect.gen(function* () {
         metas.push(result.success.meta);
         return result.success.data;
       };
+      const recent = history && section("history", history);
+      const archive = stored && section("storedHistory", stored);
+      // Live history supersedes archived records for the same match.
+      const ratings = new Map([...(archive ?? []), ...(recent ?? [])].map((r) => [r.matchId, r]));
       const data: PlayerOverview = {
         account: account.data,
         rank: section("rank", rank),
         mode: mode as Mode,
-        history: history && section("history", history),
+        history: recent || archive ? [...ratings.values()] : null,
         matches: section("matches", matches),
         unavailable,
       };

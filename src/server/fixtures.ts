@@ -128,19 +128,27 @@ const mmr = {
   ranked_state: { is_leaderboard_anonymized: false },
   seasonal: [
     { season: SEASON, end_tier: TIER, end_rr: 47, wins: 31, games: 58 },
+    ...[1, 2, 3, 4, 5].map((i) => ({
+      season: { short: `e10a${i}` },
+      end_tier: TIER,
+      end_rr: i * 10,
+      wins: 4 + i,
+      games: 14,
+    })),
     { season: { short: "e10a6" }, end_tier: { id: 0, name: "Unranked" }, end_rr: 0, wins: 0, games: 0 },
   ],
 };
 
+const sampleRatings = [47, 28, 43, 24, 39];
 const rankHistory = {
   history: MATCHES.map((m, n) => ({
     match_id: m.metadata.match_id,
     date: day(n),
     map: mapOf(n),
     tier: TIER,
-    rr: 47 - n * 4,
+    rr: sampleRatings[n],
     last_change: n % 2 === 0 ? 19 : -15,
-    elo: 1547 - n * 4,
+    elo: 1500 + sampleRatings[n]!,
     season: SEASON,
   })),
 };
@@ -190,8 +198,10 @@ export const sampleBody = (resource: Resource): unknown => {
       return { data: account(index) };
     case "mmr":
       return { data: mmr };
+    case "storedHistory":
+      return { data: rankHistory.history.slice(1) };
     case "history":
-      return { data: rankHistory };
+      return { data: { history: rankHistory.history.slice(0, 3) } };
     case "matches":
       return {
         data: games(resource.mode ?? "competitive").map(({ metadata, players, teams }) => {

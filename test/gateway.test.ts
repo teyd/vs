@@ -109,6 +109,9 @@ describe("read API", () => {
         const { data, meta } = yield* api.player(player);
         assert.strictEqual(meta.source, "sample");
         assert.deepStrictEqual(data.unavailable, []);
+        // Three recent and four archived records overlap on two games.
+        assert.lengthOf(data.history!, 5);
+        assert.strictEqual(new Set(data.history?.map((row) => row.matchId)).size, 5);
         assert.strictEqual(data.matches?.[0]?.agent, "Sova");
         assert.strictEqual((yield* Effect.flip(api.player({ ...player, name: "Nobody" })))._tag, "NotFound");
         assert.strictEqual((yield* Effect.flip(api.player({ ...player, region: "xx" })))._tag, "InvalidRequest");

@@ -1,3 +1,4 @@
+import { actChart, actRate, ratingChart } from "./charts.ts";
 import { MODES, type Mode } from "../../shared/api.ts";
 import type {
   MatchSummary,
@@ -35,15 +36,15 @@ const actName = (code: string) =>
   code.replace(/^e(\d+)a(\d+)$/i, "Episode $1, Act $2").replace(/^v(\d+)a(\d+)$/i, "V$1, Act $2");
 
 const order = new Intl.Collator("en", { numeric: true });
-const acts = (h: H, rank: Rank) =>
-  rank.seasons.length === 0
+const acts = (h: H, rank: Rank) => {
+  const seasons = rank.seasons.toSorted((a, b) => order.compare(b.season, a.season));
+  return seasons.length === 0
     ? h.p("No acts recorded.")
-    : table(h, {
-        label: "Act history",
-        columns: [["Act"], ["Rank"], ["Wins", "n"], ["Games", "n"], ["Win %", "n"]],
-        rows: rank.seasons
-          .toSorted((a, b) => order.compare(b.season, a.season))
-          .map((s) =>
+    : h.div.children([
+        table(h, {
+          label: "Act history",
+          columns: [["Act"], ["Rank"], ["Wins", "n"], ["Games", "n"], ["Win %", "n"]],
+          rows: seasons.map((s) =>
             h.tr
               .key(s.season)
               .children([
@@ -51,10 +52,13 @@ const acts = (h: H, rank: Rank) =>
                 h.td(s.tier.id < 3 ? "Unranked" : s.tier.name),
                 h.td.class("n").children(String(s.wins)),
                 h.td.class("n").children(String(s.games)),
-                h.td.class("n").children(s.games ? percent(s.wins, s.games) : "—"),
+                h.td.class("n").children(actRate(s) !== null ? percent(s.wins, s.games) : "—"),
               ]),
           ),
-      });
+        }),
+        actChart(h, seasons),
+      ]);
+};
 
 const result = (h: H, match?: MatchSummary) => {
   if (!match?.score) return h.td("—");
@@ -63,15 +67,34 @@ const result = (h: H, match?: MatchSummary) => {
   return h.td.class(own > other ? "win" : own < other ? "loss" : "").children(`${word} ${own}:${other}`);
 };
 
+export interface MatchRow {
+  readonly matchId: string;
+  readonly date: string;
+  readonly map: string;
+  readonly rating?: RankHistoryEntry;
+  readonly match?: MatchSummary;
+}
+
+// A full outer join: a missing stored game must never hide a rating, or vice versa.
+export const matchRows = (history: PlayerOverview["history"], matches: PlayerOverview["matches"]) => {
+  const rows = new Map<string, MatchRow>();
+  for (const match of matches ?? [])
+    rows.set(match.matchId, { matchId: match.matchId, date: match.startedAt, map: match.map, match });
+  for (const rating of history ?? [])
+    rows.set(rating.matchId, {
+      ...rows.get(rating.matchId),
+      matchId: rating.matchId,
+      date: rating.date,
+      map: rating.map,
+      rating,
+    });
+  return [...rows.values()].toSorted((a, b) => Date.parse(b.date) - Date.parse(a.date));
+};
 const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOverview): Child => {
   const { mode, account, history, matches } = data;
   const ranked = mode === "competitive";
   const ffa = mode === "deathmatch";
-  const lookup = new Map(matches?.map((m) => [m.matchId, m]));
-  const rows: Array<{ rating?: RankHistoryEntry; match: MatchSummary | undefined }> =
-    ranked && history !== null
-      ? history.map((rating) => ({ rating, match: lookup.get(rating.matchId) }))
-      : (matches ?? []).map((match) => ({ match }));
+  const rows = matchRows(history, matches);
   const modes = Object.keys(MODES) as Mode[];
   const links = (list: Mode[]) =>
     h.ul.children(
@@ -98,9 +121,11 @@ const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOv
         h.p
           .key(e.section)
           .class("notice")
-          .children(`${e.section === "history" ? "Rating" : "Match stats"}: ${sectionMessage(e.error)}`),
+          .children(
+            `${e.section === "matches" ? "Match stats" : e.section === "history" ? "Rating" : "Stored rating"}: ${sectionMessage(e.error)}`,
+          ),
       ),
-    (!ranked || history === null) &&
+    (!ranked || rows.some((row) => !row.rating)) &&
       h.p(`Stored matches may have gaps and include both platforms.${ffa ? " Results unavailable." : ""}`),
     gaps && h.p("— Missing match stats. Open the map link for the scoreboard."),
     rows.length === 0
@@ -125,22 +150,22 @@ const matchesSection = (h: H, region: string, platform: Platform, data: PlayerOv
             ...(ranked ? ([["Rank"]] as const) : []),
             ["Date"],
           ],
-          rows: rows.map(({ match, rating }) => {
-            const id = rating?.matchId ?? match!.matchId;
+          rows: rows.map(({ matchId: id, date, map, match, rating }) => {
             return h.tr
               .key(id)
               .children([
-                h.td.children(h.a.attr("href", matchPath(region, id)).children(rating?.map ?? match!.map)),
+                h.td.children(h.a.attr("href", matchPath(region, id)).children(map)),
                 !ffa && result(h, match),
-                ranked && h.td.class("n").children(rating ? change(h, rating.rrChange) : "—"),
-                ranked && h.td.class("n").children(String(rating?.rr ?? "—")),
+                ranked && h.td.class("n").children(rating ? change(h, rating.rrChange) : ""),
+                ranked && h.td.class("n").children(String(rating?.rr ?? "")),
                 h.td(match?.agent || "—"),
                 h.td.class("n").children(match ? `${match.kills}/${match.deaths}/${match.assists}` : "—"),
                 ranked && h.td(rating?.tier.name ?? "—"),
-                h.td.children(time(h, rating?.date ?? match!.startedAt)),
+                h.td.children(time(h, date)),
               ]);
           }),
         }),
+    ranked && ratingChart(h, rows),
   ]);
 };
 export const playerPage = (region: string, platform: Platform, { data, meta }: Read<PlayerOverview>): Page => {

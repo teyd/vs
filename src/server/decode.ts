@@ -54,6 +54,7 @@ const HistoryBody = Schema.Struct({
     history: Schema.Array(
       Schema.Struct({
         match_id: S,
+        rr_before_update: maybe(N),
         date: S,
         map: Named,
         tier: Tier,
@@ -66,6 +67,7 @@ const HistoryBody = Schema.Struct({
   }),
 });
 
+const StoredHistoryBody = Schema.Struct({ data: HistoryBody.fields.data.fields.history });
 const Player = Schema.Struct({
   puuid: S,
   name: S,
@@ -98,7 +100,7 @@ const Match = Schema.Struct({
   }),
   players: Schema.Array(Player),
   teams: Schema.Array(Schema.Struct({ team_id: S, won: B, rounds: Schema.Struct({ won: N, lost: N }) })),
-  rounds: Schema.Array(Schema.Struct({ id: N, winning_team: S, result: S })),
+  rounds: Schema.Array(Schema.Struct({ id: N, winning_team: S, winning_team_role: maybe(S), result: maybe(S) })),
 });
 
 const MatchListBody = Schema.Struct({
@@ -205,6 +207,7 @@ const history = ({ data }: typeof HistoryBody.Type): Array<RankHistoryEntry> =>
     tier: h.tier,
     rr: h.rr,
     rrChange: h.last_change,
+    rrBefore: h.rr_before_update ?? null,
     elo: h.elo,
     season: h.season.short,
   }));
@@ -230,6 +233,7 @@ const matchPlayer = (p: typeof Player.Type): MatchPlayer => {
 const info = (match: typeof Match.Type): MatchInfo => ({
   matchId: match.metadata.match_id,
   map: match.metadata.map.name,
+  queueId: match.metadata.queue.id,
   queue: match.metadata.queue.name ?? match.metadata.queue.id,
   startedAt: match.metadata.started_at,
   lengthMs: match.metadata.game_length_in_ms,
@@ -252,7 +256,12 @@ const detail = ({ data }: typeof MatchBody.Type): MatchDetail => {
       ...matchPlayer(p),
       rounds: totals && (totals.get(p.puuid) ?? { firstBloods: 0, multiKills: 0 }),
     })),
-    rounds: data.rounds.map((r) => ({ number: r.id + 1, winningTeam: r.winning_team, result: r.result })),
+    rounds: data.rounds.map((r) => ({
+      number: r.id + 1,
+      winningTeam: r.winning_team,
+      role: r.winning_team_role ?? null,
+      result: r.result ?? "",
+    })),
   };
 };
 
@@ -309,6 +318,8 @@ export const decodeResource = (resource: Resource, body: unknown): Result.Result
       return using(AccountBody, account)(body);
     case "mmr":
       return using(MmrBody, rank)(body);
+    case "storedHistory":
+      return using(StoredHistoryBody, ({ data }) => history({ data: { history: data } }))(body);
     case "history":
       return using(HistoryBody, history)(body);
     case "matches":

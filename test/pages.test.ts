@@ -58,7 +58,7 @@ describe("pages", () => {
         tier: { id: 27, name: "Radiant" },
         rr: 100 - i,
         rrChange: 1,
-        date: "2026-12-01",
+        date: i === 0 ? "2026-12-02" : "2026-12-01",
       }));
       const page = yield* get(
         "/players/eu/SampleFox/DEMO",
@@ -68,11 +68,22 @@ describe("pages", () => {
           rank: null,
           unavailable: [],
           history,
-          matches: [{ matchId: sampleMatchId(1), agent: "Sova", kills: 15, deaths: 12, assists: 3, score: [13, 7] }],
+          matches: [1, 2].map((i) => ({
+            matchId: sampleMatchId(i),
+            startedAt: "2026-11-30",
+            map: "Bind",
+            agent: "Sova",
+            kills: 15,
+            deaths: 12,
+            assists: 3,
+            score: [13, 7],
+          })),
         }),
       );
       const rows = page.body.split("</tr>").filter((row) => row.includes('href="/matches/'));
-      assert.lengthOf(rows, 2);
+      assert.lengthOf(rows, 3);
+      assert.include(rows[2]!, sampleMatchId(2));
+      assert.include(rows[2]!, '<td class="n"></td><td class="n"></td>');
       assert.include(rows[0]!, sampleMatchId(0));
       assert.include(rows[0]!, ">Radiant<");
       assert.include(rows[0]!, ">100<");
@@ -107,6 +118,12 @@ describe("pages", () => {
   it.effect("rounds damage per round on the scoreboard", () =>
     Effect.gen(function* () {
       const page = yield* get(`/matches/eu/${sampleMatchId(0)}`);
+      assert.include(page.body, "Competitive, Europe, started ");
+      assert.include(page.body, ", lasted 35 minutes");
+      assert.include(page.body, 'aria-label="Round lead: Red above, Blue below"');
+      assert.isBelow(page.body.lastIndexOf("</table>"), page.body.indexOf("<svg"));
+      assert.include(page.body, 'class="pins"');
+      assert.notInclude(page.body, ' style="');
       assert.include(page.body, ">ADR<");
       assert.include(page.body, ">175<");
     }),
@@ -343,6 +360,7 @@ describe("pages", () => {
       );
       assert.notInclude(match.body, "puuid-");
       assert.notInclude(match.body, ">ACS<");
+      assert.notInclude(match.body, "<svg");
       assert.notInclude(match.body, "ADR");
       assert.notInclude(match.body, "2K+");
       assert.strictEqual(match.body.match(/Hidden player/g)?.length, 3);
@@ -353,7 +371,15 @@ describe("pages", () => {
     Effect.gen(function* () {
       const path = "/players/eu/SampleFox/DEMO?platform=console";
       const ranked = yield* get(path);
+      assert.isBelow(ranked.body.indexOf("</table>"), ranked.body.indexOf("<svg"));
+      assert.isBelow(ranked.body.lastIndexOf("</table>"), ranked.body.lastIndexOf("<svg"));
+      assert.include(ranked.body, ">?</text>");
+      assert.include(ranked.body, "Graph as text");
       assert.include(ranked.body, "Act history");
+      assert.include(ranked.body, 'aria-label="RR after each ranked match"');
+      assert.include(ranked.body, 'aria-label="Win rate by act"');
+      assert.strictEqual(ranked.body.match(/aria-description=/g)?.length, 2);
+      assert.notInclude(ranked.body, ' style="');
       assert.include(ranked.body, "E10 Act 6");
       assert.include(ranked.body, "Unranked");
       assert.include(ranked.body, "platform=console&amp;mode=unrated");
@@ -372,6 +398,7 @@ describe("pages", () => {
   it.effect("omits scores and outcomes for stored deathmatches", () =>
     Effect.gen(function* () {
       const page = yield* get("/players/eu/SampleFox/DEMO?mode=deathmatch");
+      assert.notInclude(page.body, "RR after each ranked match");
       assert.include(page.body, "Results unavailable.");
       assert.notInclude(page.body, ">Result<");
       assert.include(page.body, ">Jett<");

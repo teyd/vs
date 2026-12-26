@@ -112,6 +112,7 @@ export interface RankHistoryEntry {
   readonly tier: Tier;
   readonly rr: number;
   readonly rrChange: number;
+  readonly rrBefore?: number | null;
   readonly elo: number;
   readonly season: string;
 }
@@ -151,6 +152,7 @@ export interface MatchInfo {
   readonly matchId: string;
   readonly map: string;
   readonly queue: string;
+  readonly queueId?: string;
   readonly startedAt: string;
   readonly lengthMs: number;
   readonly completed: boolean;
@@ -162,7 +164,12 @@ export interface MatchDetail extends MatchInfo {
   readonly players: ReadonlyArray<
     MatchPlayer & { readonly rounds?: { readonly firstBloods: number; readonly multiKills: number } | null }
   >;
-  readonly rounds: ReadonlyArray<{ readonly number: number; readonly winningTeam: string; readonly result: string }>;
+  readonly rounds: ReadonlyArray<{
+    readonly number: number;
+    readonly winningTeam: string;
+    readonly role?: string | null;
+    readonly result: string;
+  }>;
 }
 
 export interface MatchSummary
@@ -171,7 +178,7 @@ export interface MatchSummary
   readonly score: readonly [number, number] | null;
 }
 
-export type OverviewSection = "rank" | "history" | "matches";
+export type OverviewSection = "rank" | "history" | "storedHistory" | "matches";
 
 export interface PlayerOverview {
   readonly mode: Mode;
